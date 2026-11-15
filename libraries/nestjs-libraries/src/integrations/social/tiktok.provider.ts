@@ -30,6 +30,10 @@ import {
   projectTikTokCreatorInfo,
   TikTokCreatorInfo,
 } from '@gitroom/nestjs-libraries/integrations/tiktok.creator.info';
+import {
+  projectTikTokPublicationReceipt,
+  TikTokPublicationPendingData,
+} from '@gitroom/nestjs-libraries/integrations/tiktok.publication.receipt';
 
 @Rules(
   [
@@ -463,12 +467,12 @@ export class TiktokProvider extends SocialAbstract implements SocialProvider {
   // the publish and duplicate the post.
   override async checkPostStatus(
     accessToken: string,
-    pendingData: { publishId: string },
+    pendingData: TikTokPublicationPendingData,
     integration: Integration
   ): Promise<PendingCheckResponse> {
-    let post: any;
+    let body: string;
     try {
-      post = await (
+      body = await (
         await this.fetch(
           'https://open.tiktokapis.com/v2/post/publish/status/fetch/',
           {
@@ -485,7 +489,7 @@ export class TiktokProvider extends SocialAbstract implements SocialProvider {
           0,
           true
         )
-      ).json();
+      ).text();
     } catch (err) {
       if (err instanceof RefreshToken || err instanceof Disconnect) {
         throw err;
@@ -497,41 +501,24 @@ export class TiktokProvider extends SocialAbstract implements SocialProvider {
       return { status: 'pending', pendingData };
     }
 
-    const { status, publicaly_available_post_id } = post?.data || {};
-
-    if (status === 'SEND_TO_USER_INBOX') {
-      return {
-        status: 'completed',
-        releaseURL: 'https://www.tiktok.com/messages?lang=en',
-        postId: 'missing',
-      };
+    const receipt = projectTikTokPublicationReceipt(
+      body,
+      pendingData,
+      integration.profile
+    );
+    if (receipt.status === 'completed') {
+      return receipt;
     }
-
-    if (status === 'PUBLISH_COMPLETE') {
-      // an empty array is truthy, so index it once and branch on the value
-      const publicPostId = publicaly_available_post_id?.[0];
-
-      return {
-        status: 'completed',
-        releaseURL: !publicPostId
-          ? `https://www.tiktok.com/@${integration.profile}`
-          : `https://www.tiktok.com/@${integration.profile}/video/${publicPostId}`,
-        // TikTok returns the id as a number, releaseId in the db is a string
-        postId: !publicPostId ? pendingData.publishId : String(publicPostId),
-      };
-    }
-
-    if (status === 'FAILED') {
-      const handleError = this.handleErrors(JSON.stringify(post));
+    if (receipt.status === 'failed') {
+      const handleError = this.handleErrors(receipt.body);
       throw new BadBody(
         'titok-error-upload',
-        JSON.stringify(post),
-        Buffer.from(JSON.stringify(post)),
+        receipt.body,
+        Buffer.from(receipt.body),
         handleError?.value || ''
       );
     }
-
-    return { status: 'pending', pendingData };
+    return receipt;
   }
 
   // StudioAnchor requests only video.publish. Refuse legacy inbox-upload drafts
@@ -909,7 +896,10 @@ export class TiktokProvider extends SocialAbstract implements SocialProvider {
         releaseURL: '',
         postId: '',
         status: 'pending',
-        pendingData: { publishId: publish_id },
+        pendingData: {
+          publishId: publish_id,
+          mediaType: isPhoto ? 'PHOTO' : 'VIDEO',
+        },
       },
     ];
   }
