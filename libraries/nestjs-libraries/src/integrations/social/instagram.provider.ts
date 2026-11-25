@@ -20,6 +20,7 @@ import { Rules } from '@gitroom/nestjs-libraries/chat/rules.description.decorato
 import { META_GRAPH_API_VERSION } from '@gitroom/nestjs-libraries/integrations/social/facebook.provider';
 import { Tool } from '@gitroom/nestjs-libraries/integrations/tool.decorator';
 import { hasExtension } from '@gitroom/helpers/utils/has.extension';
+import { requireMetaPageToken } from '@gitroom/nestjs-libraries/integrations/meta.page.token';
 
 @Rules(
   "Instagram should have at least one attachment, if it's a story, it can have only one picture"
@@ -599,7 +600,7 @@ export class InstagramProvider
       id,
       name,
       picture: profile_picture_url,
-      access_token: access_token + '___' + accessToken,
+      access_token: requireMetaPageToken(access_token) + '___' + accessToken,
       username,
     };
   }

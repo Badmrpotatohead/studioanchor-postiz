@@ -13,6 +13,7 @@ import {
   SocialAbstract,
   ValidityMedia,
 } from '@gitroom/nestjs-libraries/integrations/social.abstract';
+import { requireMetaPageToken } from '@gitroom/nestjs-libraries/integrations/meta.page.token';
 import {
   FacebookDto,
   FACEBOOK_PRESET_MAX_CHARS,
@@ -412,6 +413,11 @@ export class FacebookProvider extends SocialAbstract implements SocialProvider {
   }
 
   async fetchPageInformation(accessToken: string, data: { page: string }) {
+    const page = await this.findPageInformation(accessToken, data);
+    return { ...page, access_token: requireMetaPageToken(page.access_token) };
+  }
+
+  private async findPageInformation(accessToken: string, data: { page: string }) {
     const pageId = data.page;
     const fields = 'id,username,name,access_token,picture.type(large)';
 
