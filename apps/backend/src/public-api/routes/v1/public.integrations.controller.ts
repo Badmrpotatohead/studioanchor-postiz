@@ -62,6 +62,7 @@ import {
 } from '@gitroom/nestjs-libraries/integrations/connect.return';
 import { DISCONNECT_PURGE_PROTOCOL } from '@gitroom/nestjs-libraries/integrations/disconnect.purge';
 import { TIKTOK_CREATOR_INFO_PROTOCOL } from '@gitroom/nestjs-libraries/integrations/tiktok.creator.info';
+import { GMB_OFFER_SCHEDULE_PROTOCOL } from '@gitroom/nestjs-libraries/integrations/social/gmb.provider';
 
 @ApiTags('Public API')
 @Controller('/public/v1')
@@ -285,6 +286,7 @@ export class PublicIntegrationsController {
       protocols: [
         DISCONNECT_PURGE_PROTOCOL,
         TIKTOK_CREATOR_INFO_PROTOCOL,
+        GMB_OFFER_SCHEDULE_PROTOCOL,
         ...(connectReturnOrigins().length ? [CONNECT_RETURN_PROTOCOL] : []),
       ],
     };

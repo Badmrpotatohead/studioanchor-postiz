@@ -39,6 +39,10 @@ const clientAndGmb = () => {
   return { client, oauth2 };
 };
 
+// network-fixes-v1: advertised in GET /public/v1/channel-controls. Offers are
+// sent with their title and start/end schedule, as Google requires.
+export const GMB_OFFER_SCHEDULE_PROTOCOL = 'gmb-offer-schedule-v1';
+
 @Rules(
   'Google My Business posts can have text content and optionally one image. Posts can be updates, events, or offers.'
 )
@@ -81,6 +85,11 @@ export class GmbProvider extends SocialAbstract implements SocialProvider {
       return 'Event posts require an event title';
     }
 
+    // Offer posts carry their title and dates in the event fields
+    if (settings?.topicType === 'OFFER' && !settings?.eventTitle) {
+      return 'Offer posts require an offer title';
+    }
+
     return true;
   }
 
@@ -101,7 +110,7 @@ export class GmbProvider extends SocialAbstract implements SocialProvider {
       return {
         type: 'refresh-token',
         value:
-          'Token expired or invalid, please reconnect your YouTube account.',
+          'Token expired or invalid, please reconnect your Google Business Profile account.',
       };
     }
 
@@ -433,8 +442,15 @@ export class GmbProvider extends SocialAbstract implements SocialProvider {
       topicType: settings?.topicType || 'STANDARD',
     };
 
-    // Add call to action if provided (and not NONE)
+    // Add call to action if provided (and not NONE). Offers take no button
+    // (Google adds its own), and CALL dials the business phone, with no url.
     if (
+      settings?.topicType !== 'OFFER' &&
+      settings?.callToActionType === 'CALL'
+    ) {
+      postBody.callToAction = { actionType: 'CALL' };
+    } else if (
+      settings?.topicType !== 'OFFER' &&
       settings?.callToActionType &&
       settings.callToActionType !== 'NONE' &&
       settings?.callToActionUrl
@@ -456,8 +472,12 @@ export class GmbProvider extends SocialAbstract implements SocialProvider {
       ];
     }
 
-    // Add event details if it's an event post
-    if (settings?.topicType === 'EVENT' && settings?.eventTitle) {
+    // Add event details if it's an event post. An offer needs the same title
+    // and schedule (Google: event is required for EVENT and OFFER).
+    if (
+      (settings?.topicType === 'EVENT' || settings?.topicType === 'OFFER') &&
+      settings?.eventTitle
+    ) {
       postBody.event = {
         title: settings.eventTitle,
         schedule: {
@@ -516,13 +536,11 @@ export class GmbProvider extends SocialAbstract implements SocialProvider {
       );
     }
 
-    // Extract the post ID and construct the URL
+    // The post's own link is Google's searchUrl. The business page is not a
+    // link to the post, so without searchUrl the link stays empty.
     const postId = postData.name;
-    const locationId = id.split('/').pop();
-
     const releaseURL =
-      postData.searchUrl ||
-      `https://business.google.com/locations/${locationId}`;
+      typeof postData.searchUrl === 'string' ? postData.searchUrl : '';
 
     return [
       {

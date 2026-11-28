@@ -50,27 +50,27 @@ export class DribbbleProvider extends SocialAbstract implements SocialProvider {
     return 'Invalid image size. Requires 400x300 or 800x600 px images.';
   }
 
+  // network-fixes-v1: Dribbble's own token endpoint, client keys and user
+  // endpoint. This was copied from Pinterest and sent Pinterest's keys to
+  // Pinterest's sandbox API.
   async refreshToken(refreshToken: string): Promise<AuthTokenDetails> {
-    const { access_token, expires_in } = await (
-      await this.fetch('https://api-sandbox.pinterest.com/v5/oauth/token', {
+    const { access_token, expires_in, refresh_token } = await (
+      await this.fetch('https://dribbble.com/oauth/token', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded',
-          Authorization: `Basic ${Buffer.from(
-            `${process.env.PINTEREST_CLIENT_ID}:${process.env.PINTEREST_CLIENT_SECRET}`
-          ).toString('base64')}`,
         },
         body: new URLSearchParams({
+          client_id: process.env.DRIBBBLE_CLIENT_ID!,
+          client_secret: process.env.DRIBBBLE_CLIENT_SECRET!,
           grant_type: 'refresh_token',
           refresh_token: refreshToken,
-          scope: `${this.scopes.join(',')}`,
-          redirect_uri: `${process.env.FRONTEND_URL}/integrations/social/pinterest`,
         }),
       })
     ).json();
 
-    const { id, profile_image, username } = await (
-      await this.fetch('https://api-sandbox.pinterest.com/v5/user_account', {
+    const { id, name, avatar_url, login } = await (
+      await this.fetch('https://api.dribbble.com/v2/user', {
         method: 'GET',
         headers: {
           Authorization: `Bearer ${access_token}`,
@@ -80,12 +80,12 @@ export class DribbbleProvider extends SocialAbstract implements SocialProvider {
 
     return {
       id: id,
-      name: username,
+      name,
       accessToken: access_token,
-      refreshToken: refreshToken,
-      expiresIn: expires_in,
-      picture: profile_image || '',
-      username,
+      refreshToken: refresh_token || refreshToken,
+      expiresIn: expires_in || 999999999,
+      picture: avatar_url || '',
+      username: login,
     };
   }
 

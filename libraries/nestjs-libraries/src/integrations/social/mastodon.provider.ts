@@ -388,8 +388,19 @@ export class MastodonProvider extends SocialAbstract implements SocialProvider {
     return {
       status: 'completed',
       postId: post.id,
-      releaseURL: `${pendingData.url}/statuses/${post.id}`,
+      releaseURL: this.statusUrl(post, pendingData.url),
     };
+  }
+
+  // network-fixes-v1: the status's own link as Mastodon reports it (for
+  // example /@user/<id>); the built /statuses/<id> link only when it is absent.
+  protected statusUrl(
+    post: { id: string; url?: string | null },
+    instanceUrl: string
+  ) {
+    return typeof post?.url === 'string' && /^https?:\/\/\S+$/.test(post.url)
+      ? post.url
+      : `${instanceUrl}/statuses/${post.id}`;
   }
 
   // Old blocking behavior, kept for workflow versions before v1.0.6 that still
@@ -512,7 +523,7 @@ export class MastodonProvider extends SocialAbstract implements SocialProvider {
       {
         id: commentPost.id,
         postId: post.id,
-        releaseURL: `${url}/statuses/${post.id}`,
+        releaseURL: this.statusUrl(post, url),
         status: 'completed',
       },
     ];

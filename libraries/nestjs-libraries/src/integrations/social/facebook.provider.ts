@@ -777,6 +777,44 @@ export class FacebookProvider extends SocialAbstract implements SocialProvider {
     }
   }
 
+  // network-fixes-v1: an uploaded Page video is a video, not a reel, so its
+  // link is Facebook's own permalink_url (relative, e.g. /<page>/videos/<id>/,
+  // or /reel/<id>/ when Facebook made it a reel). The upload answer seldom
+  // carries it, so it is read from the video. Only if that read fails is the
+  // Page's video link built from the two ids Facebook returned.
+  private async videoPermalink(
+    pageId: string,
+    videoId: string,
+    permalink: unknown,
+    accessToken: string
+  ): Promise<string> {
+    let link = permalink;
+    if (!link) {
+      try {
+        ({ permalink_url: link } = await (
+          await this.fetch(
+            `https://graph.facebook.com/${META_GRAPH_API_VERSION}/${videoId}?fields=permalink_url&access_token=${accessToken}`,
+            undefined,
+            'video permalink'
+          )
+        ).json());
+      } catch {
+        link = '';
+      }
+    }
+
+    if (typeof link === 'string' && /^\/[^/\s]\S*$/.test(link)) {
+      return `https://www.facebook.com${link}`;
+    }
+    if (
+      typeof link === 'string' &&
+      /^https:\/\/(?:www\.)?facebook\.com\/\S+$/.test(link)
+    ) {
+      return link;
+    }
+    return `https://www.facebook.com/${pageId}/videos/${videoId}/`;
+  }
+
   private async postNonStory(
     id: string,
     accessToken: string,
@@ -809,7 +847,12 @@ export class FacebookProvider extends SocialAbstract implements SocialProvider {
         )
       ).json();
 
-      finalUrl = 'https://www.facebook.com/reel/' + videoId;
+      finalUrl = await this.videoPermalink(
+        id,
+        videoId,
+        permalink_url,
+        accessToken
+      );
       finalId = videoId;
     } else {
       const uploadPhotos = !firstPost?.media?.length

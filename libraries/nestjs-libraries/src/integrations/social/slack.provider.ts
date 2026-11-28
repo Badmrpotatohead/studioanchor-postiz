@@ -242,27 +242,74 @@ export class SlackProvider extends SocialAbstract implements SocialProvider {
     this.checkApiError(posted);
     const { ts, channel: responseChannel } = posted;
 
-    // Get permalink for the message
-    const { permalink } = await (
-      await fetch(
-        `https://slack.com/api/chat.getPermalink?channel=${responseChannel}&message_ts=${ts}`,
-        {
-          method: 'GET',
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
-          },
-        }
-      )
-    ).json();
-
     return [
       {
         id: firstPost.id,
         postId: ts,
-        releaseURL: permalink || '',
+        releaseURL: await this.messageLink(accessToken, responseChannel, ts),
         status: 'posted',
       },
     ];
+  }
+
+  // network-fixes-v1: the message is already posted, so a failed lookup must
+  // never fail the post. chat.getPermalink is tried twice; then the link is
+  // built only from the workspace domain (auth.test), channel and ts that
+  // Slack itself reported. Otherwise it stays empty.
+  private async messageLink(
+    accessToken: string,
+    channel: string,
+    ts: string
+  ): Promise<string> {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const { ok, permalink } = await (
+          await fetch(
+            `https://slack.com/api/chat.getPermalink?channel=${channel}&message_ts=${ts}`,
+            {
+              method: 'GET',
+              headers: {
+                Authorization: `Bearer ${accessToken}`,
+              },
+            }
+          )
+        ).json();
+        if (ok !== false && typeof permalink === 'string' && permalink) {
+          return permalink;
+        }
+      } catch {
+        // try again, then fall back below
+      }
+    }
+
+    try {
+      const { ok, url } = await (
+        await fetch(`https://slack.com/api/auth.test`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
+        })
+      ).json();
+      const team =
+        ok === true && typeof url === 'string'
+          ? /^https:\/\/([a-z0-9][a-z0-9-]*)\.slack\.com\/?$/.exec(url)?.[1]
+          : undefined;
+      if (
+        team &&
+        /^[CGD][A-Z0-9]+$/.test(channel || '') &&
+        /^\d+\.\d+$/.test(ts || '')
+      ) {
+        return `https://${team}.slack.com/archives/${channel}/p${ts.replace(
+          '.',
+          ''
+        )}`;
+      }
+    } catch {
+      // no certain link
+    }
+
+    return '';
   }
 
   async comment(
@@ -312,24 +359,11 @@ export class SlackProvider extends SocialAbstract implements SocialProvider {
     this.checkApiError(posted);
     const { ts, channel: responseChannel } = posted;
 
-    // Get permalink for the comment
-    const { permalink } = await (
-      await fetch(
-        `https://slack.com/api/chat.getPermalink?channel=${responseChannel}&message_ts=${ts}`,
-        {
-          method: 'GET',
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
-          },
-        }
-      )
-    ).json();
-
     return [
       {
         id: commentPost.id,
         postId: ts,
-        releaseURL: permalink || '',
+        releaseURL: await this.messageLink(accessToken, responseChannel, ts),
         status: 'posted',
       },
     ];

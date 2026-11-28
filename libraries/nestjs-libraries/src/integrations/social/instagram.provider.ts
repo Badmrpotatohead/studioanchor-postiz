@@ -654,9 +654,10 @@ export class InstagramProvider
           `https://${type}/${META_GRAPH_API_VERSION}/${mediaId}?fields=permalink&access_token=${checkToken}`
         )
       ).json();
-      return permalink;
+      return permalink || '';
     } catch (err) {
-      return `https://www.instagram.com/${integration.profile}`;
+      // network-fixes-v1: the profile is not a link to the post
+      return '';
     }
   }
 
@@ -821,7 +822,9 @@ export class InstagramProvider
         return {
           status: 'completed',
           postId: pendingData.carouselId,
-          releaseURL: `https://www.instagram.com/${integration.profile}`,
+          // network-fixes-v1: the permalink is unknown here; the profile is
+          // not a link to the post
+          releaseURL: '',
         };
       }
 
@@ -846,7 +849,8 @@ export class InstagramProvider
           return {
             status: 'completed',
             postId: containerId,
-            releaseURL: `https://www.instagram.com/${integration.profile}`,
+            // network-fixes-v1: no profile link in place of the post's
+            releaseURL: '',
           };
         }
       }
@@ -899,8 +903,9 @@ export class InstagramProvider
       return {
         status: 'completed',
         postId: lastMediaId || pendingData.containers.at(-1)!,
+        // network-fixes-v1: no profile link in place of the post's
         releaseURL: !lastMediaId
-          ? `https://www.instagram.com/${integration.profile}`
+          ? ''
           : await this.igPermalink(
               lastMediaId,
               checkToken,

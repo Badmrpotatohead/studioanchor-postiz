@@ -420,7 +420,8 @@ export class RedditProvider extends SocialAbstract implements SocialProvider {
           ...data.results,
           {
             postId: '',
-            releaseURL: `https://www.reddit.com/r/${data.armed.sr}`,
+            // network-fixes-v1: the community page is not a link to the post
+            releaseURL: '',
           },
         ];
         data.cursor += 1;

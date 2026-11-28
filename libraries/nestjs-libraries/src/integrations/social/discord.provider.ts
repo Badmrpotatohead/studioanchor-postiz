@@ -146,8 +146,10 @@ export class DiscordProvider extends SocialAbstract implements SocialProvider {
       })
     ).json();
 
+    // network-fixes-v1: only channels that take a plain message, text (0) and
+    // announcement (5). Forum channels (15) need a thread and fail a post.
     return list
-      .filter((p: any) => p.type === 0 || p.type === 5 || p.type === 15)
+      .filter((p: any) => p.type === 0 || p.type === 5)
       .map((p: any) => ({
         id: String(p.id),
         name: p.name,

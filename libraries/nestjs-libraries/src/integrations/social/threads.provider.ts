@@ -421,9 +421,10 @@ export class ThreadsProvider extends SocialAbstract implements SocialProvider {
           `https://graph.threads.net/v1.0/${threadId}?fields=id,permalink&access_token=${accessToken}`
         )
       ).json();
-      return permalink;
+      return permalink || '';
     } catch (err) {
-      return `https://www.threads.net/@${integration.profile}`;
+      // network-fixes-v1: the profile is not a link to the post
+      return '';
     }
   }
 
@@ -535,7 +536,9 @@ export class ThreadsProvider extends SocialAbstract implements SocialProvider {
       return {
         status: 'completed',
         postId: pendingData.containerId!,
-        releaseURL: `https://www.threads.net/@${integration.profile}`,
+        // network-fixes-v1: the permalink is unknown here; the profile is not
+        // a link to the post
+        releaseURL: '',
       };
     }
 

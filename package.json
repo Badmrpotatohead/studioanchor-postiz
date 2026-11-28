@@ -53,6 +53,7 @@
     "test:tiktok-publication-receipt": "TS_NODE_PROJECT=apps/backend/tsconfig.json TS_NODE_TRANSPILE_ONLY=1 node --no-experimental-strip-types -r ts-node/register -r tsconfig-paths/register --test tests/tiktok-publication-receipt.test.cjs",
     "test:meta-page-token": "TS_NODE_PROJECT=apps/backend/tsconfig.json TS_NODE_TRANSPILE_ONLY=1 node --no-experimental-strip-types -r ts-node/register -r tsconfig-paths/register --test tests/meta-page-token.test.cjs",
     "test:token-encryption": "TS_NODE_PROJECT=apps/backend/tsconfig.json TS_NODE_TRANSPILE_ONLY=1 node --no-experimental-strip-types -r ts-node/register -r tsconfig-paths/register --test tests/token-encryption.test.cjs",
+    "test:network-fixes": "TS_NODE_PROJECT=apps/backend/tsconfig.json TS_NODE_TRANSPILE_ONLY=1 node --no-experimental-strip-types -r ts-node/register -r tsconfig-paths/register --test tests/network-fixes.test.cjs",
     "test:least-scopes": "TS_NODE_PROJECT=apps/backend/tsconfig.json TS_NODE_TRANSPILE_ONLY=1 node --no-experimental-strip-types -r ts-node/register -r tsconfig-paths/register --test tests/least-scopes.test.cjs",
     "purge:deleted-integrations": "TS_NODE_PROJECT=apps/backend/tsconfig.json TS_NODE_TRANSPILE_ONLY=1 node --no-experimental-strip-types -r ts-node/register -r tsconfig-paths/register scripts/studioanchor/purge-deleted-integrations.ts",
     "test:provider-mcp-security": "TS_NODE_PROJECT=apps/backend/tsconfig.json TS_NODE_TRANSPILE_ONLY=1 node --no-experimental-strip-types -r ts-node/register -r tsconfig-paths/register tests/provider.mcp-security.test.cjs"

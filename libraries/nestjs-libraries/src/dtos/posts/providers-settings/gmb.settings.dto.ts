@@ -26,12 +26,13 @@ export class GmbSettingsDto {
     | 'GET_OFFER'
     | 'CALL';
 
+  // CALL dials the business phone and takes no link
   @IsOptional()
-  @ValidateIf((o) => o.callToActionType)
+  @ValidateIf((o) => o.callToActionType && o.callToActionType !== 'CALL')
   @IsUrl()
   callToActionUrl?: string;
 
-  // Event-specific fields
+  // Event-specific fields (an offer's title and dates use them too)
   @IsOptional()
   @ValidateIf((o) => o.topicType === 'EVENT')
   @IsString()

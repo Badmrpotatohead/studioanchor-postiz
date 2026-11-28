@@ -481,14 +481,15 @@ export class TiktokBusinessProvider
 
     if (status === 'PUBLISH_COMPLETE') {
       // post_ids can lag up to 3 minutes behind PUBLISH_COMPLETE, and never
-      // shows up at all for non-public posts - fall back to the profile URL
+      // shows up at all for non-public posts - report no link then
       // and keep the share_id (postAnalytics resolves it later).
       const publicPostId = post_ids?.[0];
 
       return {
         status: 'completed',
+        // network-fixes-v1: the profile is not a link to the post
         releaseURL: !publicPostId
-          ? `https://www.tiktok.com/@${integration.profile}`
+          ? ''
           : `https://www.tiktok.com/@${integration.profile}/video/${publicPostId}`,
         postId: !publicPostId ? pendingData.publishId : String(publicPostId),
       };
