@@ -1,5 +1,6 @@
 import { TemporalModule } from 'nestjs-temporal-core';
 import { socialIntegrationList } from '@gitroom/nestjs-libraries/integrations/integration.manager';
+import { TokenPayloadCodec } from '@gitroom/nestjs-libraries/database/prisma/token.encryption';
 
 export const getTemporalModule = (
   isWorkers: boolean,
@@ -68,6 +69,9 @@ export const getTemporalModule = (
                 activityClasses: activityClasses!,
                 autoStart: true,
                 workerOptions: {
+                  // token-encryption-v1: payloads carrying tokens are encrypted
+                  // before they reach Temporal's history.
+                  dataConverter: { payloadCodecs: [new TokenPayloadCodec()] },
                   maxConcurrentActivityTaskExecutions: concurrency || 1000000,
                   // By default the SDK throttles heartbeat sends to 60s, so
                   // against the workflow's heartbeatTimeout one dropped send
