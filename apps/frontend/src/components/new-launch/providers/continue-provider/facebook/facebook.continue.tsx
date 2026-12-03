@@ -16,8 +16,9 @@ interface FacebookItem {
 export const FacebookContinue = withContinueProvider<FacebookItem, string>({
   endpoint: 'pages',
   swrKey: 'load-facebook-pages',
-  titleKey: 'select_page',
-  titleDefault: 'Select Page:',
+  titleKey: 'select_pages',
+  titleDefault: 'Select one or more Pages:',
+  multiple: true,
   emptyStateMessages: [
     {
       key: 'we_couldn_t_find_any_business_connected_to_the_selected_pages',

@@ -28,6 +28,10 @@ import utc from 'dayjs/plugin/utc';
 import { AutopostRepository } from '@gitroom/nestjs-libraries/database/prisma/autopost/autopost.repository';
 import { RefreshIntegrationService } from '@gitroom/nestjs-libraries/integrations/refresh.integration.service';
 import { TemporalService } from 'nestjs-temporal-core';
+import {
+  connectMultiplePages,
+  multiPageSelections,
+} from '@gitroom/nestjs-libraries/integrations/meta.multi.page';
 
 dayjs.extend(utc);
 
@@ -454,6 +458,51 @@ export class IntegrationService {
         'Provider does not support page selection',
         HttpStatus.BAD_REQUEST
       );
+    }
+
+    // meta-multi-page-v1: several ticked Pages become several channels.
+    const selections = multiPageSelections(
+      getIntegration.providerIdentifier,
+      data
+    );
+    if (selections) {
+      if (getIntegration.deletedAt) {
+        throw new HttpException('Integration not found', HttpStatus.NOT_FOUND);
+      }
+      const expiresIn = getIntegration.tokenExpiration
+        ? Math.max(
+            60,
+            Math.floor(
+              (new Date(getIntegration.tokenExpiration).getTime() - Date.now()) /
+                1000
+            )
+          )
+        : undefined;
+      return connectMultiplePages({
+        token: getIntegration.token,
+        data,
+        selections,
+        fetchPageInformation: (token, page) =>
+          provider.fetchPageInformation!(token, page),
+        save: (page) =>
+          this.createOrUpdateIntegration(
+            undefined,
+            false,
+            org,
+            page.name,
+            page.picture || undefined,
+            'social',
+            String(page.id),
+            getIntegration.providerIdentifier,
+            page.access_token,
+            getIntegration.refreshToken || '',
+            expiresIn,
+            page.username,
+            false
+          ),
+        retire: () =>
+          this._integrationRepository.deleteChannel(org, getIntegration.id),
+      });
     }
 
     const getIntegrationInformation = await provider.fetchPageInformation(

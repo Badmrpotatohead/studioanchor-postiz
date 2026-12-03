@@ -25,8 +25,9 @@ export const InstagramContinue = withContinueProvider<
 >({
   endpoint: 'pages',
   swrKey: 'load-instagram-pages',
-  titleKey: 'select_instagram_account',
-  titleDefault: 'Select Instagram Account:',
+  titleKey: 'select_instagram_accounts',
+  titleDefault: 'Select one or more Instagram accounts:',
+  multiple: true,
   emptyStateMessages: [
     {
       key: 'we_couldn_t_find_any_business_connected_to_the_selected_pages',

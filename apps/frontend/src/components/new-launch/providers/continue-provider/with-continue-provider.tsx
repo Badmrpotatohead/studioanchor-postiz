@@ -40,6 +40,8 @@ export interface ContinueProviderConfig<TItem, TSelection> {
   renderItem: (item: TItem, isSelected: boolean) => ReactNode;
   isSelected: (item: TItem, selection: TSelection | null) => boolean;
   getItemId: (item: TItem) => string;
+  /** meta-multi-page-v1: tick several items; saves { selections: [...] }. */
+  multiple?: boolean;
 }
 
 export function withContinueProvider<TItem, TSelection>(
@@ -56,6 +58,7 @@ export function withContinueProvider<TItem, TSelection>(
     renderItem,
     isSelected,
     getItemId,
+    multiple = false,
   } = config;
 
   return function ContinueProviderComponent(props: ContinueProviderProps) {
@@ -63,6 +66,7 @@ export function withContinueProvider<TItem, TSelection>(
     const call = useCustomProviderFunction();
     const t = useT();
     const [selection, setSelection] = useState<TSelection | null>(null);
+    const [ticked, setTicked] = useState<TItem[]>([]);
 
     const loadData = useCallback(async () => {
       // Skip fetch if initial data was provided
@@ -86,16 +90,44 @@ export function withContinueProvider<TItem, TSelection>(
 
     const handleSelect = useCallback(
       (item: TItem) => () => {
+        if (multiple) {
+          setTicked((current) =>
+            current.some((known) => getItemId(known) === getItemId(item))
+              ? current.filter(
+                  (known) => getItemId(known) !== getItemId(item)
+                )
+              : [...current, item]
+          );
+          return;
+        }
         setSelection(getSelectionValue(item));
       },
       []
     );
 
     const handleSave = useCallback(async () => {
+      if (multiple) {
+        if (ticked.length) {
+          await onSave({
+            selections: ticked.map((item) =>
+              transformSaveData(getSelectionValue(item))
+            ),
+          });
+        }
+        return;
+      }
       if (selection) {
         await onSave(transformSaveData(selection));
       }
-    }, [onSave, selection]);
+    }, [onSave, selection, ticked]);
+
+    const itemSelected = useCallback(
+      (item: TItem) =>
+        multiple
+          ? ticked.some((known) => getItemId(known) === getItemId(item))
+          : isSelected(item, selection),
+      [ticked, selection]
+    );
 
     const filteredData = useMemo(() => {
       return (
@@ -125,24 +157,60 @@ export function withContinueProvider<TItem, TSelection>(
 
     return (
       <div className="flex flex-col gap-[20px]">
-        <div>{t(titleKey, titleDefault)}</div>
+        <div className="flex items-center justify-between gap-[10px]">
+          <div>{t(titleKey, titleDefault)}</div>
+          {multiple && filteredData.length > 1 && (
+            <button
+              type="button"
+              className="underline text-[14px]"
+              onClick={() =>
+                setTicked(
+                  ticked.length === filteredData.length ? [] : filteredData
+                )
+              }
+            >
+              {ticked.length === filteredData.length
+                ? t('clear_selection', 'Clear')
+                : t('select_all', 'Select all')}
+            </button>
+          )}
+        </div>
         <div className="grid grid-cols-3 justify-items-center select-none cursor-pointer gap-[10px]">
           {filteredData.map((item) => (
             <div
               key={getItemId(item)}
+              role={multiple ? 'checkbox' : undefined}
+              aria-checked={multiple ? itemSelected(item) : undefined}
               className={clsx(
-                'flex flex-col w-full text-center gap-[10px] border border-input p-[10px] hover:bg-seventh rounded-[8px]',
-                isSelected(item, selection) && 'bg-seventh border-primary'
+                'relative flex flex-col w-full text-center gap-[10px] border border-input p-[10px] hover:bg-seventh rounded-[8px]',
+                itemSelected(item) && 'bg-seventh border-primary'
               )}
               onClick={handleSelect(item)}
             >
-              {renderItem(item, isSelected(item, selection))}
+              {multiple && (
+                <span
+                  aria-hidden="true"
+                  className={clsx(
+                    'absolute top-[16px] start-[16px] w-[22px] h-[22px] rounded-[4px] border-2 border-white flex items-center justify-center text-[14px] font-bold',
+                    itemSelected(item) ? 'bg-primary' : 'bg-black/40'
+                  )}
+                >
+                  {itemSelected(item) ? '✓' : ''}
+                </span>
+              )}
+              {renderItem(item, itemSelected(item))}
             </div>
           ))}
         </div>
         <div>
-          <Button disabled={!selection || isSaving} loading={isSaving} onClick={handleSave}>
-            {t('save', 'Save')}
+          <Button
+            disabled={(multiple ? !ticked.length : !selection) || isSaving}
+            loading={isSaving}
+            onClick={handleSave}
+          >
+            {multiple && ticked.length > 1
+              ? `${t('save', 'Save')} (${ticked.length})`
+              : t('save', 'Save')}
           </Button>
         </div>
       </div>

@@ -335,8 +335,11 @@ export const ContinueIntegration: FC<{
     return (
       <ConnectReturnShell title="Choose the account to connect" wide={true}>
         <p>
-          Select the {providerDisplayName} page or account you want to use with
-          StudioAnchor.
+          {provider === 'facebook' || provider === 'instagram'
+            ? `Tick every ${
+                provider === 'facebook' ? 'Facebook Page' : 'Instagram account'
+              } you want to use with StudioAnchor. Each one is added as its own account.`
+            : `Select the ${providerDisplayName} page or account you want to use with StudioAnchor.`}
         </p>
         <div
           style={{
