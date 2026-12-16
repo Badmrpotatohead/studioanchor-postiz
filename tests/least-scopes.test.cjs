@@ -41,7 +41,7 @@ test('each provider requests exactly StudioAnchor least-privilege scopes', () =>
   assert.deepEqual(providers.tiktok.scopes, ['user.info.basic', 'video.publish']);
   assert.deepEqual(providers.youtube.scopes, ['https://www.googleapis.com/auth/userinfo.profile', 'https://www.googleapis.com/auth/youtube.readonly', 'https://www.googleapis.com/auth/youtube.upload']);
   assert.deepEqual(providers.linkedin.scopes, ['openid', 'profile', 'w_member_social']);
-  assert.deepEqual(providers.linkedinPage.scopes, ['openid', 'profile', 'w_member_social', 'rw_organization_admin', 'w_organization_social', 'r_organization_social']);
+  assert.deepEqual(providers.linkedinPage.scopes, ['r_basicprofile', 'rw_organization_admin', 'w_organization_social', 'r_organization_social']);
   assert.deepEqual(providers.pinterest.scopes, ['boards:read', 'boards:write', 'pins:read', 'pins:write', 'user_accounts:read']);
 });
 
@@ -66,12 +66,13 @@ test('TikTok identity requests only user.info.basic fields and creator info uses
   }
 });
 
-test('LinkedIn identity uses only OpenID userinfo for personal and page connections', async () => {
+test('LinkedIn identity: personal uses OpenID userinfo, pages use the basic profile (Community Management app)', async () => {
   const nativeFetch = globalThis.fetch;
   const requests = [];
   globalThis.fetch = async (url) => {
     requests.push(String(url));
-    if (String(url).includes('/accessToken')) return new Response(JSON.stringify({ access_token: 'access', refresh_token: 'refresh', expires_in: 3600, scope: 'openid,profile,w_member_social,rw_organization_admin,w_organization_social,r_organization_social' }));
+    if (String(url).includes('/accessToken')) return new Response(JSON.stringify({ access_token: 'access', refresh_token: 'refresh', expires_in: 3600, scope: 'openid,profile,w_member_social,r_basicprofile,rw_organization_admin,w_organization_social,r_organization_social' }));
+    if (String(url).endsWith('/v2/me')) return new Response(JSON.stringify({ id: 'member-1', localizedFirstName: 'Studio', localizedLastName: 'Owner' }));
     return new Response(JSON.stringify({ sub: 'member-1', name: 'Studio Owner', picture: 'avatar' }));
   };
   try {
@@ -79,8 +80,9 @@ test('LinkedIn identity uses only OpenID userinfo for personal and page connecti
     const page = await providers.linkedinPage.authenticate({ code: 'code', codeVerifier: 'verifier' });
     assert.equal(personal.id, 'member-1');
     assert.equal(page.id, 'linkedin-page_member-1');
-    assert.equal(requests.filter((url) => url.endsWith('/v2/userinfo')).length, 2);
-    assert.equal(requests.filter((url) => url.endsWith('/v2/me')).length, 0);
+    assert.equal(page.name, 'Studio Owner');
+    assert.equal(requests.filter((url) => url.endsWith('/v2/userinfo')).length, 1);
+    assert.equal(requests.filter((url) => url.endsWith('/v2/me')).length, 1);
   } finally {
     globalThis.fetch = nativeFetch;
   }

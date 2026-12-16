@@ -25,10 +25,10 @@ export class LinkedinPageProvider
   override isBetweenSteps = true;
   override refreshWait = true;
   override maxConcurrentJob = 2; // LinkedIn Page has professional posting limits
+  // linkedin-page-app-v1: Community Management permissions only. That product must
+  // be the only one on its LinkedIn app, so OpenID (openid, profile) is not available.
   override scopes = [
-    'openid',
-    'profile',
-    'w_member_social',
+    'r_basicprofile',
     'rw_organization_admin',
     'w_organization_social',
     'r_organization_social',
@@ -36,9 +36,47 @@ export class LinkedinPageProvider
 
   override editor = 'normal' as const;
 
+  // linkedin-page-app-v1: Pages sign in with their own Community Management app
+  // when LINKEDIN_PAGE_CLIENT_ID/SECRET are set, otherwise the shared LinkedIn app.
+  protected override oauthClient(): { id: string; secret: string } {
+    const id = process.env.LINKEDIN_PAGE_CLIENT_ID;
+    const secret = process.env.LINKEDIN_PAGE_CLIENT_SECRET;
+    if (id && secret) {
+      return { id, secret };
+    }
+    return super.oauthClient();
+  }
+
+  // linkedin-page-app-v1: the signed-in member, read with r_basicprofile
+  // (/v2/userinfo needs openid, which a Community Management app cannot have).
+  async member(accessToken: string) {
+    const data = await (
+      await fetch('https://api.linkedin.com/v2/me', {
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'X-Restli-Protocol-Version': '2.0.0',
+        },
+      })
+    ).json();
+
+    if (!data?.id) {
+      throw new Error('LinkedIn did not return the signed-in member');
+    }
+
+    return {
+      id: String(data.id),
+      name:
+        [data.localizedFirstName, data.localizedLastName]
+          .filter(Boolean)
+          .join(' ') || String(data.id),
+      picture: '',
+    };
+  }
+
   override async refreshToken(
     refresh_token: string
   ): Promise<AuthTokenDetails> {
+    const client = this.oauthClient();
     const {
       access_token: accessToken,
       expires_in,
@@ -52,23 +90,13 @@ export class LinkedinPageProvider
         body: new URLSearchParams({
           grant_type: 'refresh_token',
           refresh_token,
-          client_id: process.env.LINKEDIN_CLIENT_ID!,
-          client_secret: process.env.LINKEDIN_CLIENT_SECRET!,
+          client_id: client.id,
+          client_secret: client.secret,
         }),
       })
     ).json();
 
-    const {
-      name,
-      sub: id,
-      picture,
-    } = await (
-      await fetch('https://api.linkedin.com/v2/userinfo', {
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-        },
-      })
-    ).json();
+    const { name, id, picture } = await this.member(accessToken);
 
     return {
       id,
@@ -115,7 +143,7 @@ export class LinkedinPageProvider
     const state = makeSecureId(6);
     const codeVerifier = makeSecureId(30);
     const url = `https://www.linkedin.com/oauth/v2/authorization?response_type=code&prompt=none&client_id=${
-      process.env.LINKEDIN_CLIENT_ID
+      this.oauthClient().id
     }&redirect_uri=${encodeURIComponent(
       `${process.env.FRONTEND_URL}/integrations/social/linkedin-page`
     )}&state=${state}&scope=${encodeURIComponent(this.scopes.join(' '))}`;
@@ -210,8 +238,9 @@ export class LinkedinPageProvider
       'redirect_uri',
       `${process.env.FRONTEND_URL}/integrations/social/linkedin-page`
     );
-    body.append('client_id', process.env.LINKEDIN_CLIENT_ID!);
-    body.append('client_secret', process.env.LINKEDIN_CLIENT_SECRET!);
+    const client = this.oauthClient();
+    body.append('client_id', client.id);
+    body.append('client_secret', client.secret);
 
     const {
       access_token: accessToken,
@@ -230,17 +259,7 @@ export class LinkedinPageProvider
 
     this.checkScopes(this.scopes, scope);
 
-    const {
-      name,
-      sub: id,
-      picture,
-    } = await (
-      await fetch('https://api.linkedin.com/v2/userinfo', {
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-        },
-      })
-    ).json();
+    const { name, id, picture } = await this.member(accessToken);
 
     return {
       // namespaced placeholder so the in-between row never collides with the

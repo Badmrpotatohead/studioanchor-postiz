@@ -127,13 +127,23 @@ export class LinkedinProvider extends SocialAbstract implements SocialProvider {
     return undefined;
   }
 
+  // linkedin-page-app-v1: the LinkedIn app this provider signs in with.
+  // LinkedIn Pages override it, because Community Management must live on its own app.
+  protected oauthClient(): { id: string; secret: string } {
+    return {
+      id: process.env.LINKEDIN_CLIENT_ID!,
+      secret: process.env.LINKEDIN_CLIENT_SECRET!,
+    };
+  }
+
   // disconnect-purge-v1: LinkedIn token revocation (also used by LinkedIn Pages).
   async revokeToken(accessToken: string) {
+    const client = this.oauthClient();
     return revokeRequest(
       'https://www.linkedin.com/oauth/v2/revoke',
       formRequest({
-        client_id: process.env.LINKEDIN_CLIENT_ID!,
-        client_secret: process.env.LINKEDIN_CLIENT_SECRET!,
+        client_id: client.id,
+        client_secret: client.secret,
         token: accessToken,
       })
     );
