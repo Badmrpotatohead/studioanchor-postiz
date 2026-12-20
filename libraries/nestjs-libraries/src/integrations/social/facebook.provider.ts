@@ -1,3 +1,4 @@
+import { metaDeleteVerdict, sendDelete } from '@gitroom/nestjs-libraries/integrations/post.delete';
 import {
   AnalyticsData,
   AuthTokenDetails,
@@ -1244,5 +1245,19 @@ export class FacebookProvider extends SocialAbstract implements SocialProvider {
       console.error('Error fetching Facebook video post analytics:', err);
       return [];
     }
+  }
+
+  // post-delete-v1: a Page post (or Page video) is deleted with the Page token.
+  async deletePost(
+    internalId: string,
+    accessToken: string,
+    releaseId: string
+  ): Promise<'deleted' | 'gone'> {
+    return sendDelete(
+      'facebook',
+      `https://graph.facebook.com/${META_GRAPH_API_VERSION}/${encodeURIComponent(releaseId)}`,
+      { headers: { Authorization: `Bearer ${accessToken}` } },
+      metaDeleteVerdict
+    );
   }
 }

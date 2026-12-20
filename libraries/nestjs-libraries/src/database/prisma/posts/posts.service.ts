@@ -1,5 +1,7 @@
+import { PostDeleteRefused } from '@gitroom/nestjs-libraries/integrations/post.delete';
 import {
   BadRequestException,
+  HttpException,
   Injectable,
   NotFoundException,
   ValidationPipe,
@@ -235,6 +237,84 @@ export class PostsService {
     }
 
     return [];
+  }
+
+  // post-delete-v1: remove a published post from its network, then retire
+  // it here. Safe to repeat: a post the network no longer has comes back as
+  // alreadyGone. Never disconnects the channel when its token can't renew.
+  async removePublishedPost(
+    orgId: string,
+    postId: string
+  ): Promise<{ removed: true; network: string; alreadyGone: boolean }> {
+    const post = await this._postRepository.getPostById(postId, orgId);
+    if (!post || post.organizationId !== orgId) {
+      throw new HttpException({ msg: 'Post not found' }, 404);
+    }
+    const network = post.integration?.providerIdentifier || '';
+    if (
+      post.state !== 'PUBLISHED' ||
+      !post.releaseId ||
+      post.releaseId === 'missing'
+    ) {
+      throw new HttpException({ code: 'POST_NOT_PUBLISHED', network }, 409);
+    }
+    const provider = this._integrationManager.getSocialIntegration(network);
+    if (!provider?.deletePost) {
+      throw new HttpException({ code: 'POST_DELETE_UNSUPPORTED', network }, 409);
+    }
+    const integration = post.integration!;
+    const unavailable = () =>
+      new HttpException({ code: 'POST_DELETE_ACCOUNT_UNAVAILABLE', network }, 409);
+    if (integration.deletedAt || !integration.token) {
+      throw unavailable();
+    }
+
+    const renew = async () => {
+      const data = await this._refreshIntegrationService.refresh(integration);
+      if (!data || !data.accessToken) throw unavailable();
+      integration.token = data.accessToken;
+      if (provider.refreshWait) await timer(10000);
+    };
+
+    if (
+      integration.tokenExpiration &&
+      dayjs(integration.tokenExpiration).isBefore(dayjs())
+    ) {
+      await renew();
+    }
+
+    const attempt = () =>
+      provider.deletePost!(
+        integration.internalId,
+        integration.token,
+        post.releaseId!,
+        integration
+      );
+
+    let outcome: 'deleted' | 'gone';
+    try {
+      try {
+        outcome = await attempt();
+      } catch (err) {
+        if (!(err instanceof RefreshToken)) throw err;
+        await renew();
+        outcome = await attempt();
+      }
+    } catch (err) {
+      if (err instanceof HttpException) throw err;
+      if (err instanceof RefreshToken) throw unavailable();
+      const message =
+        err instanceof PostDeleteRefused
+          ? err.message
+          : String((err as any)?.message || 'The network did not answer.').slice(0, 300);
+      throw new HttpException(
+        { code: 'POST_DELETE_FAILED', network, message },
+        502
+      );
+    }
+
+    await this._postRepository.markRemovedFromNetwork(orgId, post.id);
+    return { removed: true, network, alreadyGone: outcome === 'gone' };
   }
 
   async getStatistics(orgId: string, id: string) {

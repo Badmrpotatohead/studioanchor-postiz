@@ -63,6 +63,7 @@ import {
 import { DISCONNECT_PURGE_PROTOCOL } from '@gitroom/nestjs-libraries/integrations/disconnect.purge';
 import { TIKTOK_CREATOR_INFO_PROTOCOL } from '@gitroom/nestjs-libraries/integrations/tiktok.creator.info';
 import { GMB_OFFER_SCHEDULE_PROTOCOL } from '@gitroom/nestjs-libraries/integrations/social/gmb.provider';
+import { POST_DELETE_PROTOCOL } from '@gitroom/nestjs-libraries/integrations/post.delete';
 
 @ApiTags('Public API')
 @Controller('/public/v1')
@@ -227,6 +228,17 @@ export class PublicIntegrationsController {
     return this._postsService.deletePost(org.id, getPostById.group);
   }
 
+  // post-delete-v1: remove a published post from its network (not only from
+  // the engine's calendar, which DELETE /posts/:id does).
+  @Post('/posts/:id/remove')
+  removePublishedPost(
+    @GetOrgFromRequest() org: Organization,
+    @Param('id') id: string
+  ) {
+    Sentry.metrics.count('public_api-request', 1);
+    return this._postsService.removePublishedPost(org.id, id);
+  }
+
   @Delete('/posts/group/:group')
   deletePostByGroup(
     @GetOrgFromRequest() org: Organization,
@@ -288,7 +300,11 @@ export class PublicIntegrationsController {
         TIKTOK_CREATOR_INFO_PROTOCOL,
         GMB_OFFER_SCHEDULE_PROTOCOL,
         ...(connectReturnOrigins().length ? [CONNECT_RETURN_PROTOCOL] : []),
+        POST_DELETE_PROTOCOL,
       ],
+      postDeleteNetworks: socialIntegrationList
+        .filter((provider) => typeof provider.deletePost === 'function')
+        .map((provider) => provider.identifier),
     };
   }
 

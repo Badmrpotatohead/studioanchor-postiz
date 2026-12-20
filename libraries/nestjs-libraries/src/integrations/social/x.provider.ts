@@ -1,3 +1,4 @@
+import { PostDeleteRefused } from '@gitroom/nestjs-libraries/integrations/post.delete';
 import { TweetV2, TwitterApi } from 'twitter-api-v2';
 import { createHmac, randomBytes } from 'crypto';
 import { parseFragment } from 'parse5';
@@ -1634,5 +1635,24 @@ export class XProvider extends SocialAbstract implements SocialProvider {
 
   mentionFormat(idOrHandle: string, name: string) {
     return `@${idOrHandle}`;
+  }
+
+  // post-delete-v1: DELETE /2/tweets/:id as the account that posted it.
+  async deletePost(
+    internalId: string,
+    accessToken: string,
+    releaseId: string
+  ): Promise<'deleted' | 'gone'> {
+    const client = await this.getClient(accessToken);
+    try {
+      const result = await client.v2.deleteTweet(releaseId);
+      return result?.data?.deleted === false ? 'gone' : 'deleted';
+    } catch (err: any) {
+      if ((err?.code ?? err?.statusCode) === 404) return 'gone';
+      throw new PostDeleteRefused(
+        'x',
+        err?.data?.detail || err?.data?.title || err?.message || 'X refused the delete.'
+      );
+    }
   }
 }

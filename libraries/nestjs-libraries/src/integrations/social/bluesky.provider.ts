@@ -1,3 +1,4 @@
+import { PostDeleteRefused } from '@gitroom/nestjs-libraries/integrations/post.delete';
 import {
   AuthTokenDetails,
   PendingCheckResponse,
@@ -996,5 +997,22 @@ export class BlueskyProvider extends SocialAbstract implements SocialProvider {
 
   mentionFormat(idOrHandle: string, name: string) {
     return `@${idOrHandle}`;
+  }
+
+  // post-delete-v1: com.atproto.repo.deleteRecord on the post's at:// uri.
+  async deletePost(
+    internalId: string,
+    accessToken: string,
+    releaseId: string,
+    integration: Integration
+  ): Promise<'deleted' | 'gone'> {
+    const agent = await this.getAgent(integration);
+    try {
+      await agent.deletePost(releaseId);
+      return 'deleted';
+    } catch (err: any) {
+      if (/not found|could not locate/i.test(String(err?.message || ''))) return 'gone';
+      throw new PostDeleteRefused('bluesky', err?.message || 'Bluesky refused the delete.');
+    }
   }
 }

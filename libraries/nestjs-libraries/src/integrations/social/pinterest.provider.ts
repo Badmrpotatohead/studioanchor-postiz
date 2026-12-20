@@ -1,3 +1,4 @@
+import { sendDelete } from '@gitroom/nestjs-libraries/integrations/post.delete';
 import {
   AnalyticsData,
   AuthTokenDetails,
@@ -685,5 +686,18 @@ export class PinterestProvider
       console.error('Error fetching Pinterest post analytics:', err);
       return [];
     }
+  }
+
+  // post-delete-v1: DELETE /v5/pins/{id} needs pins:write.
+  async deletePost(
+    internalId: string,
+    accessToken: string,
+    releaseId: string
+  ): Promise<'deleted' | 'gone'> {
+    return sendDelete(
+      'pinterest',
+      `https://api.pinterest.com/v5/pins/${encodeURIComponent(releaseId)}`,
+      { headers: { Authorization: `Bearer ${accessToken}` } }
+    );
   }
 }

@@ -1,3 +1,4 @@
+import { sendDelete } from '@gitroom/nestjs-libraries/integrations/post.delete';
 import {
   AuthTokenDetails,
   PendingCheckResponse,
@@ -1239,5 +1240,25 @@ export class LinkedinProvider extends SocialAbstract implements SocialProvider {
 
   mentionFormat(idOrHandle: string, name: string) {
     return `@[${name.replace('@', '')}](urn:li:organization:${idOrHandle})`;
+  }
+
+  // post-delete-v1: members delete with w_member_social, Pages (linkedin-page
+  // inherits this) with w_organization_social.
+  async deletePost(
+    internalId: string,
+    accessToken: string,
+    releaseId: string
+  ): Promise<'deleted' | 'gone'> {
+    return sendDelete(
+      'linkedin',
+      `https://api.linkedin.com/rest/posts/${encodeURIComponent(releaseId)}`,
+      {
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'LinkedIn-Version': '202601',
+          'X-Restli-Protocol-Version': '2.0.0',
+        },
+      }
+    );
   }
 }

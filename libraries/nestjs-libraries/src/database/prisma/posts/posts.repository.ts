@@ -339,6 +339,26 @@ export class PostsRepository {
     });
   }
 
+  // post-delete-v1: after the network removed a post, retire that post and
+  // its own comments here, and nothing else from its group (a group can hold
+  // the same content sent to other accounts).
+  async markRemovedFromNetwork(orgId: string, id: string) {
+    const ids = [id];
+    let frontier = [id];
+    while (frontier.length && ids.length < 500) {
+      const children = await this._post.model.post.findMany({
+        where: { organizationId: orgId, parentPostId: { in: frontier } },
+        select: { id: true },
+      });
+      frontier = children.map((child) => child.id).filter((child) => !ids.includes(child));
+      ids.push(...frontier);
+    }
+    await this._post.model.post.updateMany({
+      where: { organizationId: orgId, id: { in: ids }, deletedAt: null },
+      data: { deletedAt: new Date() },
+    });
+  }
+
   getPostsByGroup(orgId: string, group: string) {
     return this._post.model.post.findMany({
       where: {

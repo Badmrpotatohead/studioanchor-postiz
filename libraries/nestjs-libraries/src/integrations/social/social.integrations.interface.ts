@@ -56,6 +56,15 @@ export interface IAuthenticator {
     accessToken: string
   ): Promise<{ id: string; url: string }[]>;
   creatorInfo?(accessToken: string): Promise<TikTokCreatorInfo>;
+  // post-delete-v1: remove a post this account published. Resolves 'gone'
+  // when the network says it no longer exists; throws RefreshToken when the
+  // token must be renewed, PostDeleteRefused with the network's reason else.
+  deletePost?(
+    internalId: string,
+    accessToken: string,
+    releaseId: string,
+    integration: Integration
+  ): Promise<'deleted' | 'gone'>;
 }
 
 export interface AnalyticsData {
