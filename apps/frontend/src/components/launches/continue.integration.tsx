@@ -17,6 +17,7 @@ import {
   ConnectReturnTargets,
   isConnectReturnTargets,
 } from '@gitroom/frontend/components/launches/connect.return.shell';
+import { pickerSaveEndpoint } from '@gitroom/frontend/components/launches/connect.return.endpoint';
 
 interface TwoStepState {
   integrationId: string;
@@ -259,9 +260,11 @@ export const ContinueIntegration: FC<{
 
       try {
         // Use public or authenticated endpoint based on the flow
-        const endpoint = logged
-          ? `/integrations/provider/${twoStepState.integrationId}/connect`
-          : `/integrations/public/provider/${twoStepState.integrationId}/connect`;
+        const endpoint = pickerSaveEndpoint({
+          integrationId: twoStepState.integrationId,
+          logged,
+          startedElsewhere: !!twoStepState.connectReturn,
+        });
 
         const response = await fetch(endpoint, {
           method: 'POST',
