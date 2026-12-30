@@ -16,6 +16,21 @@ import {
 import { chunk } from 'lodash';
 import { Integration } from '@prisma/client';
 import { hasExtension } from '@gitroom/helpers/utils/has.extension';
+import {
+  metaDeleteVerdict,
+  metaPermissionMissing,
+  PostDeleteRefused,
+  sendDelete,
+} from '@gitroom/nestjs-libraries/integrations/post.delete';
+
+// threads-delete-v1: deleting needs Meta's threads_delete permission. Asking
+// for it before Meta approves it could break sign-in for every customer, so
+// neither the permission nor the delete exists until this is set.
+const threadsDeleteEnabled = () =>
+  process.env.THREADS_DELETE_ENABLED === 'true';
+
+const THREADS_RECONNECT_TO_DELETE =
+  'This account has not allowed deleting yet. Connect it again in Settings.';
 
 export class ThreadsProvider extends SocialAbstract implements SocialProvider {
   identifier = 'threads';
@@ -24,6 +39,7 @@ export class ThreadsProvider extends SocialAbstract implements SocialProvider {
   scopes = [
     'threads_basic',
     'threads_content_publish',
+    ...(threadsDeleteEnabled() ? ['threads_delete'] : []),
   ];
   override maxConcurrentJob = 2; // Threads has moderate rate limits
   refreshCron = true;
@@ -218,6 +234,54 @@ export class ThreadsProvider extends SocialAbstract implements SocialProvider {
       '{}',
       'Threads took too long to process the media, please try again'
     );
+  }
+
+  // Left undefined while switched off, so channel-controls does not offer it.
+  deletePost: SocialProvider['deletePost'] = threadsDeleteEnabled()
+    ? (_internalId, accessToken, releaseId) =>
+        this.removeThread(accessToken, releaseId)
+    : undefined;
+
+  // threads-delete-v1. Meta answers "does not exist" both for a deleted post
+  // and for one the token may not delete, so the post only counts as gone once
+  // Threads can no longer read it either.
+  private async removeThread(
+    accessToken: string,
+    releaseId: string
+  ): Promise<'deleted' | 'gone'> {
+    const url = `https://graph.threads.net/v1.0/${encodeURIComponent(releaseId)}`;
+    const headers = { Authorization: `Bearer ${accessToken}` };
+    let permissionMissing = false;
+    try {
+      const outcome = await sendDelete(
+        this.identifier,
+        url,
+        { headers },
+        (status, body) => {
+          permissionMissing = metaPermissionMissing(body);
+          return metaDeleteVerdict(status, body);
+        }
+      );
+      if (outcome === 'deleted') return 'deleted';
+    } catch (err) {
+      if (permissionMissing && err instanceof PostDeleteRefused) {
+        throw new PostDeleteRefused(
+          this.identifier,
+          THREADS_RECONNECT_TO_DELETE
+        );
+      }
+      throw err;
+    }
+
+    // Same request handling as a delete, but a read: 'gone' means unreadable.
+    const read = await sendDelete(
+      this.identifier,
+      `${url}?fields=id`,
+      { method: 'GET', headers },
+      metaDeleteVerdict
+    );
+    if (read === 'gone') return 'gone';
+    throw new PostDeleteRefused(this.identifier, THREADS_RECONNECT_TO_DELETE);
   }
 
   private async fetchUserInfo(accessToken: string) {

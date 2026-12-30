@@ -58,6 +58,7 @@
     "test:meta-multi-page": "TS_NODE_PROJECT=apps/backend/tsconfig.json TS_NODE_TRANSPILE_ONLY=1 node --no-experimental-strip-types -r ts-node/register -r tsconfig-paths/register --test tests/meta-multi-page.test.cjs",
     "test:linkedin-page-app": "TS_NODE_PROJECT=apps/backend/tsconfig.json TS_NODE_TRANSPILE_ONLY=1 node --no-experimental-strip-types -r ts-node/register -r tsconfig-paths/register --test tests/linkedin-page-app.test.cjs",
     "test:post-delete": "TS_NODE_PROJECT=apps/backend/tsconfig.json TS_NODE_TRANSPILE_ONLY=1 node --no-experimental-strip-types -r ts-node/register -r tsconfig-paths/register --test tests/post-delete.test.cjs",
+    "test:threads-delete": "TS_NODE_PROJECT=apps/backend/tsconfig.json TS_NODE_TRANSPILE_ONLY=1 node --no-experimental-strip-types -r ts-node/register -r tsconfig-paths/register --test tests/threads-delete.test.cjs",
     "test:least-scopes":"TS_NODE_PROJECT=apps/backend/tsconfig.json TS_NODE_TRANSPILE_ONLY=1 node --no-experimental-strip-types -r ts-node/register -r tsconfig-paths/register --test tests/least-scopes.test.cjs",
     "purge:deleted-integrations": "TS_NODE_PROJECT=apps/backend/tsconfig.json TS_NODE_TRANSPILE_ONLY=1 node --no-experimental-strip-types -r ts-node/register -r tsconfig-paths/register scripts/studioanchor/purge-deleted-integrations.ts",
     "test:provider-mcp-security": "TS_NODE_PROJECT=apps/backend/tsconfig.json TS_NODE_TRANSPILE_ONLY=1 node --no-experimental-strip-types -r ts-node/register -r tsconfig-paths/register tests/provider.mcp-security.test.cjs"

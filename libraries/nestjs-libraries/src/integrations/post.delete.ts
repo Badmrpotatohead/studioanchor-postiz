@@ -62,6 +62,16 @@ export const metaDeleteVerdict: DeleteClassifier = (_status, body) => {
   return undefined;
 };
 
+/** Meta Graph: 10 and 200-299 mean the account never granted what the call needs. */
+export function metaPermissionMissing(body: string): boolean {
+  try {
+    const code = JSON.parse(body)?.error?.code;
+    return code === 10 || (code >= 200 && code <= 299);
+  } catch {
+    return false;
+  }
+}
+
 const DELETE_TIMEOUT_MS = 20_000;
 
 /**
