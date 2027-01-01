@@ -865,11 +865,11 @@ export class IntegrationRepository {
     }, { isolationLevel: 'Serializable' });
   }
 
-  async clearPendingYoutubeCredentials(row: Integration) {
+  async clearPendingYoutubeCredentials(row: Integration, revocationConfirmed = true) {
     if (!isYoutubeErasurePending(row)) return false;
     const result = await this._integration.model.integration.updateMany({
       where: { id: row.id, organizationId: row.organizationId, internalId: row.internalId, deletedAt: row.deletedAt, token: row.token, refreshToken: row.refreshToken },
-      data: { token: '', refreshToken: null, tokenExpiration: null },
+      data: { token: '', refreshToken: null, tokenExpiration: null, rootInternalId: null, youtubeErasureChannelId: null, youtubeErasureRevocationUnconfirmed: !revocationConfirmed },
     });
     return result.count === 1;
   }

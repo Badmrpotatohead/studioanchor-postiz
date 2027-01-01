@@ -290,9 +290,8 @@ test('YouTube deletion retains only pending revocation material until the grant 
       row = { ...row, deletedAt: new Date(), disabled: true, internalId: 'pending-youtube-erasure:channel-1', youtubeErasureChannelId: row.internalId };
       return { ...row };
     },
-    hasOtherLiveYoutubeConsent: async () => false,
     isTokenShared: async () => false,
-    clearPendingYoutubeCredentials: async () => { row.token = ''; row.refreshToken = null; return true; },
+    clearPendingYoutubeCredentials: async (_row, confirmed = true) => { row.token = ''; row.refreshToken = null; row.youtubeErasureRevocationUnconfirmed = !confirmed; row.rootInternalId = null; row.youtubeErasureChannelId = null; return true; },
     youtubeErasurePostIds: async () => [],
     youtubeGrantsDueForCheck: async () => [],
     pendingYoutubeErasures: async () => [row],
@@ -324,6 +323,17 @@ test('YouTube deletion retains only pending revocation material until the grant 
   assert.equal(historyDeleted, true);
   assert.equal(row.internalId, 'erased-youtube:channel-1');
   assert.equal(row.rootInternalId, null);
+
+  // A sustained outage cannot keep the old encrypted Google grant forever.
+  row = { ...live(), picture: null, deletedAt: new Date(Date.now() - 86400_001), internalId: 'pending-youtube-erasure:channel-1', youtubeErasureChannelId: 'old-provider-id' };
+  revokeAllowed = false;
+  workflowRunning = false;
+  historyDeleted = false;
+  await service.reconcilePendingYoutubeErasures();
+  assert.equal(row.token, '');
+  assert.equal(row.refreshToken, null);
+  assert.equal(row.youtubeErasureChannelId, null);
+  assert.equal(await service.getYoutubeErasureStatus('org-1', 'channel-1'), 'ERASED_REVOCATION_UNCONFIRMED');
 });
 
 test('Google grant errors and owned picture paths are classified narrowly', () => {

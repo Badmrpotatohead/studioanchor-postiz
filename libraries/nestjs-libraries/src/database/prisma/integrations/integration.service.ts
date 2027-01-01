@@ -184,12 +184,12 @@ export class IntegrationService {
     return integration;
   }
 
-  async getYoutubeErasureStatus(org: string, id: string): Promise<'ACTIVE' | 'PENDING' | 'ERASED' | 'LEGACY' | null> {
+  async getYoutubeErasureStatus(org: string, id: string): Promise<'ACTIVE' | 'PENDING' | 'ERASED' | 'ERASED_REVOCATION_UNCONFIRMED' | 'LEGACY' | null> {
     const row = await this._integrationRepository.getIntegrationById(org, id);
     if (row?.providerIdentifier !== 'youtube') return null;
     if (!row.deletedAt) return 'ACTIVE';
     if (isYoutubeErasurePending(row)) return 'PENDING';
-    if (row.internalId === YOUTUBE_ERASURE_DONE + row.id && !row.token && !row.refreshToken && !row.youtubeErasureChannelId) return 'ERASED';
+    if (row.internalId === YOUTUBE_ERASURE_DONE + row.id && !row.token && !row.refreshToken && !row.youtubeErasureChannelId) return row.youtubeErasureRevocationUnconfirmed ? 'ERASED_REVOCATION_UNCONFIRMED' : 'ERASED';
     return 'LEGACY';
   }
 
@@ -466,8 +466,12 @@ export class IntegrationService {
 
     if (row.token || row.refreshToken) {
       const shared = await this._integrationRepository.isTokenShared(row.id, row.token, row.refreshToken);
-      if (!shared && !(await this.revokeDeletedChannelToken(row))) return false;
-      if (!(await this._integrationRepository.clearPendingYoutubeCredentials(row))) return false;
+      const revoked = shared || await this.revokeDeletedChannelToken(row);
+      // A provider outage must not retain the user's credentials indefinitely.
+      // The unresolved provider revocation stays visible to the privacy owner.
+      if (!revoked && Date.now() - row.deletedAt!.getTime() < 86400_000) return false;
+      if (!(await this._integrationRepository.clearPendingYoutubeCredentials(row, revoked))) return false;
+      if (!revoked) console.warn(JSON.stringify({ event: 'youtube_revocation_unconfirmed_local_credentials_erased' }));
     }
 
     const client = this._temporalService.client.getRawClient();
