@@ -42,3 +42,10 @@ test('provider persists media kind with publish_id and has no profile fallback',
   assert.match(source, /pendingData:\s*\{\s*publishId: publish_id,\s*mediaType: isPhoto \? 'PHOTO' : 'VIDEO'/);
   assert.doesNotMatch(source, /!publicPostId\s*\?\s*`https:\/\/www\.tiktok\.com\/@/);
 });
+
+test('server-hosted videos are pulled by TikTok and retain asynchronous receipts', () => {
+  const source = fs.readFileSync('libraries/nestjs-libraries/src/integrations/social/tiktok.provider.ts', 'utf8');
+  assert.match(source, /source: 'PULL_FROM_URL',\s*video_url: firstPost\.media!\[0\]\.path/);
+  assert.doesNotMatch(source, /FILE_UPLOAD|upload_url|uploadTikTokVideoBytes/);
+  assert.match(source, /source: 'PULL_FROM_URL',\s*photo_cover_index:/);
+});
