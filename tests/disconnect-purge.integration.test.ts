@@ -4,6 +4,9 @@ import test, { after } from 'node:test';
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { IntegrationRepository } from '../libraries/nestjs-libraries/src/database/prisma/integrations/integration.repository';
+import { UsersService } from '../libraries/nestjs-libraries/src/database/prisma/users/users.service';
+import { UsersRepository } from '../libraries/nestjs-libraries/src/database/prisma/users/users.repository';
+import { OrganizationRepository } from '../libraries/nestjs-libraries/src/database/prisma/organizations/organization.repository';
 import {
   PURGED_INTEGRATION_NAME,
   isPurgedIntegration,
@@ -22,10 +25,10 @@ const org = `purge-proof-${randomUUID()}`;
 
 after(() => db.$disconnect());
 
-async function seed(internalId: string, deletedAt: Date | null = null, providerIdentifier = 'linkedin') {
+async function seed(internalId: string, deletedAt: Date | null = null, providerIdentifier = 'linkedin', organizationId = org) {
   return db.integration.create({
     data: {
-      organizationId: org,
+      organizationId,
       internalId,
       rootInternalId: internalId,
       name: 'Synthetic Studio',
@@ -45,6 +48,31 @@ async function seed(internalId: string, deletedAt: Date | null = null, providerI
 
 test.before(async () => {
   await db.organization.create({ data: { id: org, name: 'Purge proof' } });
+});
+
+test('account deletion invokes the YouTube erasure path before removing owner identity, and keeps a separate workspace intact', async () => {
+  const owner = await db.user.create({ data: { email: `synthetic-${randomUUID()}@example.invalid`, providerName: 'LOCAL', timezone: 0 } });
+  const organization = await db.organization.create({ data: { name: 'Deletion proof', users: { create: { userId: owner.id, role: 'SUPERADMIN' } } } });
+  const channel = await seed(`youtube-${randomUUID()}`, null, 'youtube', organization.id);
+  const unrelated = await seed(`youtube-${randomUUID()}`, null, 'youtube');
+  const post = await db.post.create({ data: { organizationId: organization.id, integrationId: channel.id, group: randomUUID(), publishDate: new Date(), content: 'Synthetic author content', state: 'PUBLISHED', releaseId: 'private-video-identifier', releaseURL: 'https://youtube.example/video' } });
+  const service = new UsersService(new UsersRepository(model, model), new OrganizationRepository(model, model, model), repository, null as never);
+  await service.deleteAccount(owner.id);
+  assert.ok((await db.user.findUniqueOrThrow({ where: { id: owner.id } })).deletedAt);
+  assert.ok((await db.organization.findUniqueOrThrow({ where: { id: organization.id } })).deletedAt);
+  const pending = (await repository.pendingYoutubeErasures()).find(row => row.id === channel.id);
+  assert.ok(pending);
+  assert.equal(pending.internalId, 'pending-youtube-erasure:' + channel.id);
+  const savedPost = await db.post.findUniqueOrThrow({ where: { id: post.id } });
+  assert.ok(savedPost.deletedAt);
+  assert.equal(savedPost.releaseId, null);
+  assert.equal(savedPost.releaseURL, null);
+  assert.equal(await repository.clearPendingYoutubeCredentials(pending), true);
+  assert.equal(await repository.completeYoutubeErasure(pending), true);
+  const complete = await db.integration.findUniqueOrThrow({ where: { id: channel.id } });
+  assert.equal(complete.internalId, 'erased-youtube:' + channel.id);
+  assert.ok(isPurgedIntegration(complete));
+  assert.deepEqual(await db.integration.findUniqueOrThrow({ where: { id: unrelated.id } }), unrelated);
 });
 
 test('a deleted channel keeps no token, refresh token or identifying field, and its post is untouched', async () => {
