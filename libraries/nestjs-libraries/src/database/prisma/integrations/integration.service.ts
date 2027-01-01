@@ -465,8 +465,7 @@ export class IntegrationService {
     if (!isYoutubeErasurePending(row)) return false;
 
     if (row.token || row.refreshToken) {
-      const shared = await this._integrationRepository.hasOtherLiveYoutubeConsent(row) ||
-        await this._integrationRepository.isTokenShared(row.id, row.token, row.refreshToken);
+      const shared = await this._integrationRepository.isTokenShared(row.id, row.token, row.refreshToken);
       if (!shared && !(await this.revokeDeletedChannelToken(row))) return false;
       if (!(await this._integrationRepository.clearPendingYoutubeCredentials(row))) return false;
     }

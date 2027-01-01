@@ -809,8 +809,14 @@ export class IntegrationRepository {
       });
       if (fenced.count !== 1) throw new Error('YouTube consent changed during disconnection');
 
-      const posts = await tx.post.findMany({ where: { organizationId: org, integrationId: id }, select: { id: true } });
+      const posts = await tx.post.findMany({ where: { organizationId: org, integrationId: id }, select: { id: true, releaseURL: true } });
       const postIds = posts.map(({ id }) => id);
+      // Historical success notifications contain the exact published URL. Use
+      // that provenance before removing the URL from the associated post.
+      const releaseUrls = [...new Set(posts.map(post => post.releaseURL).filter((url): url is string => !!url))];
+      if (releaseUrls.length) {
+        await tx.notifications.deleteMany({ where: { organizationId: org, OR: releaseUrls.flatMap(url => [{ content: { contains: url } }, { link: url }]) } });
+      }
       await tx.post.updateMany({
         where: { organizationId: org, integrationId: id },
         data: { deletedAt: new Date(), releaseId: null, releaseURL: null, error: null, state: 'DRAFT' },
@@ -840,17 +846,6 @@ export class IntegrationRepository {
 
   youtubeErasurePostIds(org: string, id: string) {
     return this._posts.model.post.findMany({ where: { organizationId: org, integrationId: id }, select: { id: true } });
-  }
-
-  async hasOtherLiveYoutubeConsent(row: Integration) {
-    const ids = [row.youtubeErasureChannelId, row.rootInternalId].filter((id): id is string => !!id);
-    if (!ids.length) return false;
-    return !!(await this._integration.model.integration.findFirst({
-      where: {
-        id: { not: row.id }, providerIdentifier: 'youtube', deletedAt: null,
-        OR: [{ internalId: { in: ids } }, { rootInternalId: { in: ids } }],
-      }, select: { id: true },
-    }));
   }
 
   async completeYoutubeErasure(row: Integration) {

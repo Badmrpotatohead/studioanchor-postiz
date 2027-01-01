@@ -463,6 +463,18 @@ export class PostActivity {
     digest = false,
     type: NotificationType = 'success'
   ) {
+    // Provider results can otherwise survive in the organization digest and
+    // notification history independently of the post that produced them.
+    if (/(?:on|to) youtube(?:\b|$)/i.test(subject)) {
+      const workflowId = activityInfo().workflowExecution.workflowId;
+      const postId = /^post_([^_]+)(?:_|$)/.exec(workflowId)?.[1];
+      if (postId) {
+        const post = await this._postService.getPostById(postId, orgId);
+        if (!post || post.deletedAt || post.integration?.deletedAt) return;
+      }
+      subject = 'YouTube publishing update';
+      message = 'A YouTube publishing operation changed state. Open StudioAnchor to check the current delivery.';
+    }
     await this._notificationService.inAppNotification(
       orgId,
       subject,

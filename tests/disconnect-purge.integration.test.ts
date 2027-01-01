@@ -56,6 +56,8 @@ test('account deletion invokes the YouTube erasure path before removing owner id
   const channel = await seed(`youtube-${randomUUID()}`, null, 'youtube', organization.id);
   const unrelated = await seed(`youtube-${randomUUID()}`, null, 'youtube');
   const post = await db.post.create({ data: { organizationId: organization.id, integrationId: channel.id, group: randomUUID(), publishDate: new Date(), content: 'Synthetic author content', state: 'PUBLISHED', releaseId: 'private-video-identifier', releaseURL: 'https://youtube.example/video' } });
+  const notification = await db.notifications.create({ data: { organizationId: organization.id, content: 'Published at https://youtube.example/video' } });
+  const unrelatedNotification = await db.notifications.create({ data: { organizationId: org, content: 'Published at https://youtube.example/video' } });
   const service = new UsersService(new UsersRepository(model, model), new OrganizationRepository(model, model, model), repository, null as never);
   await service.deleteAccount(owner.id);
   assert.ok((await db.user.findUniqueOrThrow({ where: { id: owner.id } })).deletedAt);
@@ -67,6 +69,8 @@ test('account deletion invokes the YouTube erasure path before removing owner id
   assert.ok(savedPost.deletedAt);
   assert.equal(savedPost.releaseId, null);
   assert.equal(savedPost.releaseURL, null);
+  assert.equal(await db.notifications.findUnique({ where: { id: notification.id } }), null);
+  assert.ok(await db.notifications.findUnique({ where: { id: unrelatedNotification.id } }));
   assert.equal(await repository.clearPendingYoutubeCredentials(pending), true);
   assert.equal(await repository.completeYoutubeErasure(pending), true);
   const complete = await db.integration.findUniqueOrThrow({ where: { id: channel.id } });
