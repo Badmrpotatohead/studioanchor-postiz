@@ -259,7 +259,7 @@ export class PostsService {
       throw new HttpException({ code: 'POST_NOT_PUBLISHED', network }, 409);
     }
     const provider = this._integrationManager.getSocialIntegration(network);
-    if (!provider?.deletePost) {
+    if (!provider?.deletePost || (provider.supportsDeletePost && !provider.supportsDeletePost(orgId))) {
       throw new HttpException({ code: 'POST_DELETE_UNSUPPORTED', network }, 409);
     }
     const integration = post.integration!;

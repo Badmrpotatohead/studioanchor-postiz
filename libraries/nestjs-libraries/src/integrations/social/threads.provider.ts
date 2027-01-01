@@ -25,9 +25,22 @@ import {
 
 // threads-delete-v1: deleting needs Meta's threads_delete permission. Asking
 // for it before Meta approves it could break sign-in for every customer, so
-// neither the permission nor the delete exists until this is set.
-const threadsDeleteEnabled = () =>
-  process.env.THREADS_DELETE_ENABLED === 'true';
+// ordinary customers retain the existing scopes until approval. Explicitly
+// allowlisted review organizations can demonstrate the permission first.
+const threadsDeleteEnabled = () => process.env.THREADS_DELETE_ENABLED === 'true';
+const reviewOrganizations = () =>
+  (process.env.THREADS_DELETE_REVIEW_ORG_IDS ?? '')
+    .split(',')
+    .map((id) => id.trim())
+    .filter(Boolean);
+const threadsDeleteAllowed = (organizationId?: string) =>
+  threadsDeleteEnabled() ||
+  (!!organizationId && reviewOrganizations().includes(organizationId));
+const threadsScopes = (organizationId?: string) => [
+  'threads_basic',
+  'threads_content_publish',
+  ...(threadsDeleteAllowed(organizationId) ? ['threads_delete'] : []),
+];
 
 const THREADS_RECONNECT_TO_DELETE =
   'This account has not allowed deleting yet. Connect it again in Settings.';
@@ -36,11 +49,7 @@ export class ThreadsProvider extends SocialAbstract implements SocialProvider {
   identifier = 'threads';
   name = 'Threads';
   isBetweenSteps = false;
-  scopes = [
-    'threads_basic',
-    'threads_content_publish',
-    ...(threadsDeleteEnabled() ? ['threads_delete'] : []),
-  ];
+  scopes = threadsScopes();
   override maxConcurrentJob = 2; // Threads has moderate rate limits
   refreshCron = true;
 
@@ -114,8 +123,9 @@ export class ThreadsProvider extends SocialAbstract implements SocialProvider {
     };
   }
 
-  async generateAuthUrl() {
+  async generateAuthUrl(_clientInformation?: unknown, organizationId?: string) {
     const state = makeSecureId(6);
+    const scopes = threadsScopes(organizationId);
     return {
       url:
         'https://www.threads.net/oauth/authorize' +
@@ -128,7 +138,7 @@ export class ThreadsProvider extends SocialAbstract implements SocialProvider {
           }/integrations/social/threads`
         )}` +
         `&state=${state}` +
-        `&scope=${encodeURIComponent(this.scopes.join(','))}`,
+        `&scope=${encodeURIComponent(scopes.join(','))}`,
       codeVerifier: makeSecureId(10),
       state,
     };
@@ -236,10 +246,18 @@ export class ThreadsProvider extends SocialAbstract implements SocialProvider {
     );
   }
 
-  // Left undefined while switched off, so channel-controls does not offer it.
-  deletePost: SocialProvider['deletePost'] = threadsDeleteEnabled()
-    ? (_internalId, accessToken, releaseId) =>
-        this.removeThread(accessToken, releaseId)
+  supportsDeletePost(organizationId: string) {
+    return threadsDeleteAllowed(organizationId);
+  }
+
+  // Leave it undefined when neither public nor review access is configured.
+  deletePost: SocialProvider['deletePost'] = threadsDeleteEnabled() || reviewOrganizations().length
+    ? (_internalId, accessToken, releaseId, integration) => {
+        if (!threadsDeleteAllowed(integration.organizationId)) {
+          return Promise.reject(new PostDeleteRefused(this.identifier, 'Threads post deletion is not available for this workspace.'));
+        }
+        return this.removeThread(accessToken, releaseId);
+      }
     : undefined;
 
   // threads-delete-v1. Meta answers "does not exist" both for a deleted post

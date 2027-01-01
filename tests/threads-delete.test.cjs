@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 process.env.STORAGE_PROVIDER = 'local';
 process.env.UPLOAD_DIRECTORY = process.env.UPLOAD_DIRECTORY || require('node:os').tmpdir();
 process.env.THREADS_DELETE_ENABLED = 'true';
+delete process.env.THREADS_DELETE_REVIEW_ORG_IDS;
 
 const { RefreshToken } = require('../libraries/nestjs-libraries/src/integrations/social.abstract.ts');
 const { PostDeleteRefused } = require('../libraries/nestjs-libraries/src/integrations/post.delete.ts');
@@ -49,6 +50,36 @@ test('switched off, or set to anything but "true": no permission request and no 
     assert.equal(typeof provider.deletePost, 'undefined', String(value));
   }
   process.env.THREADS_DELETE_ENABLED = 'true';
+});
+
+test('review access only requests and executes deletion for the listed organization', async () => {
+  const previous = process.env.THREADS_DELETE_ENABLED;
+  process.env.THREADS_DELETE_ENABLED = 'false';
+  process.env.THREADS_DELETE_REVIEW_ORG_IDS = ' review-org, second-review-org ';
+  const nativeFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls += 1;
+    return new Response('{"success":true}', { status: 200 });
+  };
+  try {
+    const provider = new ThreadsProvider();
+    assert.deepEqual(provider.scopes, ['threads_basic', 'threads_content_publish']);
+    assert.equal(provider.supportsDeletePost('review-org'), true);
+    assert.equal(provider.supportsDeletePost('second-review-org'), true);
+    assert.equal(provider.supportsDeletePost('review-org-other'), false);
+    assert.match((await provider.generateAuthUrl(undefined, 'review-org')).url, /scope=threads_basic%2Cthreads_content_publish%2Cthreads_delete$/);
+    assert.match((await provider.generateAuthUrl(undefined, 'customer-org')).url, /scope=threads_basic%2Cthreads_content_publish$/);
+    assert.match((await provider.generateAuthUrl()).url, /scope=threads_basic%2Cthreads_content_publish$/);
+    await assert.rejects(provider.deletePost('user', 'th-token', '18001', { organizationId: 'customer-org' }), PostDeleteRefused);
+    assert.equal(calls, 0);
+    assert.equal(await provider.deletePost('user', 'th-token', '18001', { organizationId: 'review-org' }), 'deleted');
+    assert.equal(calls, 1);
+  } finally {
+    globalThis.fetch = nativeFetch;
+    process.env.THREADS_DELETE_ENABLED = previous;
+    delete process.env.THREADS_DELETE_REVIEW_ORG_IDS;
+  }
 });
 
 test('deletes the post with the token in a header, never in the URL', async () => {

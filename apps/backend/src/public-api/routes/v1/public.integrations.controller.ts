@@ -293,7 +293,7 @@ export class PublicIntegrationsController {
   // StudioAnchor channel-control capabilities, so a client can tell which
   // patched behaviours this server provides before relying on them.
   @Get('/channel-controls')
-  getChannelControls() {
+  getChannelControls(@GetOrgFromRequest() org: Organization) {
     Sentry.metrics.count('public_api-request', 1);
     return {
       protocols: [
@@ -305,7 +305,8 @@ export class PublicIntegrationsController {
         POST_DELETE_PROTOCOL,
       ],
       postDeleteNetworks: socialIntegrationList
-        .filter((provider) => typeof provider.deletePost === 'function')
+        .filter((provider) => typeof provider.deletePost === 'function' &&
+          (!provider.supportsDeletePost || provider.supportsDeletePost(org.id)))
         .map((provider) => provider.identifier),
     };
   }
@@ -418,7 +419,7 @@ export class PublicIntegrationsController {
 
     try {
       const { codeVerifier, state, url } =
-        await integrationProvider.generateAuthUrl();
+        await integrationProvider.generateAuthUrl(undefined, org.id);
 
       if (refresh) {
         await ioRedis.set(`refresh:${state}`, refresh, 'EX', 3600);

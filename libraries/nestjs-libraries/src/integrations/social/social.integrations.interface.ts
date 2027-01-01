@@ -28,7 +28,8 @@ export interface IAuthenticator {
     accessToken: string
   ): Promise<Omit<AuthTokenDetails, 'refreshToken' | 'expiresIn'>>;
   generateAuthUrl(
-    clientInformation?: ClientInformation
+    clientInformation?: ClientInformation,
+    organizationId?: string
   ): Promise<GenerateAuthUrlResponse>;
   analytics?(
     id: string,
@@ -65,6 +66,9 @@ export interface IAuthenticator {
     releaseId: string,
     integration: Integration
   ): Promise<'deleted' | 'gone'>;
+  // Some provider permissions are still in review; advertise and execute
+  // deletion only for an organization that is entitled to use the permission.
+  supportsDeletePost?(organizationId: string): boolean;
 }
 
 export interface AnalyticsData {

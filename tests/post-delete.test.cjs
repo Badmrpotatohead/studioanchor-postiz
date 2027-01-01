@@ -188,6 +188,13 @@ test('remove: a network without delete is refused as unsupported', async () => {
   await expectHttp(svc.removePublishedPost('org-1', 'post-1'), 409, { code: 'POST_DELETE_UNSUPPORTED', network: 'instagram' });
 });
 
+test('remove: scoped deletion refuses a non-review organization before token refresh', async () => {
+  const post = publishedPost({ integration: { ...publishedPost().integration, providerIdentifier: 'threads', tokenExpiration: new Date(Date.now() - 1000) } });
+  const { svc, marked, refreshed } = service({ post, provider: { supportsDeletePost: (org) => org === 'review-org', deletePost: async () => { throw new Error('unexpected deletion'); } } });
+  await expectHttp(svc.removePublishedPost('org-1', 'post-1'), 409, { code: 'POST_DELETE_UNSUPPORTED', network: 'threads' });
+  assert.deepEqual(marked, []);
+  assert.deepEqual(refreshed, []);
+});
 test('remove: an expired token is renewed first; a RefreshToken mid-call renews and retries once', async () => {
   const tokens = [];
   const post = publishedPost({ integration: { ...publishedPost().integration, tokenExpiration: new Date(Date.now() - 1000) } });
