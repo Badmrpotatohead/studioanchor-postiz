@@ -385,6 +385,8 @@ model Integration {
   customInstanceDetails String?
   customerId            String?
   rootInternalId        String?
+  // Retained only while a disconnected YouTube consent is being erased.
+  youtubeErasureChannelId String?
   additionalSettings    String?                @default("[]")
   exisingPlugData       ExisingPlugData[]
   customer              Customer?              @relation(fields: [customerId], references: [id])

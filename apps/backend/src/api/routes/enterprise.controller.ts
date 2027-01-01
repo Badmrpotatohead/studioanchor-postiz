@@ -128,6 +128,10 @@ export class EnterpriseController {
         return { success: false };
       }
 
+      if (await this._integrationService.getYoutubeErasureStatus(org.id, load.id)) {
+        await this._integrationService.deleteChannel(org.id, load.id);
+        return { success: true };
+      }
       const isTherePosts = await this._integrationService.getPostsForChannel(
         org.id,
         load.id

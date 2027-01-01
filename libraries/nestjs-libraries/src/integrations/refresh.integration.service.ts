@@ -7,6 +7,7 @@ import {
   SocialProvider,
 } from '@gitroom/nestjs-libraries/integrations/social/social.integrations.interface';
 import { TemporalService } from 'nestjs-temporal-core';
+import { isCurrentYoutubeConsent, YoutubeGrantRevoked } from '@gitroom/nestjs-libraries/integrations/youtube.erasure';
 
 @Injectable()
 export class RefreshIntegrationService {
@@ -17,6 +18,12 @@ export class RefreshIntegrationService {
     private _temporalService: TemporalService
   ) {}
   async refresh(integration: Integration, cause = ''): Promise<false | AuthTokenDetails> {
+    if (integration.providerIdentifier === 'youtube') {
+      const current = await this._integrationService.getIntegrationById(integration.organizationId, integration.id);
+      if (!isCurrentYoutubeConsent(integration, current) || current?.token !== integration.token || current?.refreshToken !== integration.refreshToken) {
+        return false;
+      }
+    }
     const socialProvider = this._integrationManager.getSocialIntegration(
       integration.providerIdentifier
     );
@@ -25,6 +32,13 @@ export class RefreshIntegrationService {
 
     if (!refresh) {
       return false as const;
+    }
+
+    if (integration.providerIdentifier === 'youtube') {
+      const saved = await this._integrationService.saveYoutubeRefreshedGrant(
+        integration, refresh.accessToken, refresh.refreshToken ?? integration.refreshToken ?? '', refresh.expiresIn ?? 0
+      );
+      return saved ? refresh : false;
     }
 
     // disconnect-purge-v1: never write fresh tokens into a channel that was
@@ -83,9 +97,16 @@ export class RefreshIntegrationService {
     socialProvider: SocialProvider,
     cause = ''
   ): Promise<AuthTokenDetails | false> {
-    const refresh: false | AuthTokenDetails = await socialProvider
-      .refreshToken(integration.refreshToken)
-      .catch((err) => false);
+    let refresh: false | AuthTokenDetails;
+    try {
+      refresh = await socialProvider.refreshToken(integration.refreshToken);
+    } catch (error) {
+      if (integration.providerIdentifier === 'youtube' && error instanceof YoutubeGrantRevoked) {
+        await this._integrationService.eraseRevokedYoutubeGrant(integration);
+        return false;
+      }
+      refresh = false;
+    }
 
     if (!refresh || !refresh.accessToken) {
       await this._integrationService.refreshNeeded(

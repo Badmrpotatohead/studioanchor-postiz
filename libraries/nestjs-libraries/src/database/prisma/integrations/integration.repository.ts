@@ -1,4 +1,4 @@
-import { PrismaRepository } from '@gitroom/nestjs-libraries/database/prisma/prisma.service';
+import { PrismaRepository, PrismaTransaction } from '@gitroom/nestjs-libraries/database/prisma/prisma.service';
 import { Injectable } from '@nestjs/common';
 import { createHash } from 'crypto';
 import dayjs from 'dayjs';
@@ -8,6 +8,7 @@ import { IntegrationTimeDto } from '@gitroom/nestjs-libraries/dtos/integrations/
 import { UploadFactory } from '@gitroom/nestjs-libraries/upload/upload.factory';
 import { PlugDto } from '@gitroom/nestjs-libraries/dtos/plugs/plug.dto';
 import { purgedIntegrationData } from '@gitroom/nestjs-libraries/integrations/disconnect.purge';
+import { isYoutubeErasurePending, pendingYoutubeErasure, YOUTUBE_ERASURE_DONE, YOUTUBE_ERASURE_PENDING, youtubeRefreshWhere } from '@gitroom/nestjs-libraries/integrations/youtube.erasure';
 
 @Injectable()
 export class IntegrationRepository {
@@ -18,7 +19,8 @@ export class IntegrationRepository {
     private _plugs: PrismaRepository<'plugs'>,
     private _exisingPlugData: PrismaRepository<'exisingPlugData'>,
     private _customers: PrismaRepository<'customer'>,
-    private _mentions: PrismaRepository<'mentions'>
+    private _mentions: PrismaRepository<'mentions'>,
+    private _transaction?: PrismaTransaction
   ) {}
 
   getMentions(platform: string, q: string) {
@@ -416,6 +418,27 @@ export class IntegrationRepository {
     });
   }
 
+  // A network refresh can complete after disconnect or a replacement consent.
+  // Only update the exact generation and credential pair that asked Google.
+  async saveYoutubeRefreshedGrant(
+    integration: Integration,
+    accessToken: string,
+    refreshToken: string,
+    expiresIn: number
+  ) {
+    if (!accessToken || !refreshToken || !Number.isFinite(expiresIn) || expiresIn <= 0) return false;
+    const result = await this._integration.model.integration.updateMany({
+      where: youtubeRefreshWhere(integration),
+      data: {
+        token: accessToken,
+        refreshToken,
+        tokenExpiration: new Date(Date.now() + expiresIn * 1000),
+        refreshNeeded: false,
+      },
+    });
+    return result.count === 1;
+  }
+
   async setBetweenRefreshSteps(id: string) {
     return this._integration.model.integration.update({
       where: {
@@ -767,6 +790,104 @@ export class IntegrationRepository {
     });
   }
 
+  async beginYoutubeErasure(org: string, id: string, expectedGrant?: { token: string; refreshToken: string | null }) {
+    if (!this._transaction) throw new Error('YouTube erasure transaction unavailable');
+    return this._transaction.model.$transaction(async (tx) => {
+      const row = await tx.integration.findFirst({ where: { id, organizationId: org, providerIdentifier: 'youtube' } });
+      if (!row || row.deletedAt) return row;
+      if (expectedGrant && (row.token !== expectedGrant.token || row.refreshToken !== expectedGrant.refreshToken)) return null;
+
+      // Fencing and local deletion intent are one transaction. A new consent
+      // can use the original provider channel id but never this retired row.
+      const fenced = await tx.integration.updateMany({
+        where: { id, organizationId: org, providerIdentifier: 'youtube', deletedAt: null, internalId: row.internalId, ...(expectedGrant ?? {}) },
+        data: {
+          deletedAt: new Date(), disabled: true, refreshNeeded: true, inBetweenSteps: false,
+          internalId: pendingYoutubeErasure(id), youtubeErasureChannelId: row.internalId,
+          name: 'Disconnected account', profile: null, customInstanceDetails: null, additionalSettings: '[]',
+        },
+      });
+      if (fenced.count !== 1) throw new Error('YouTube consent changed during disconnection');
+
+      const posts = await tx.post.findMany({ where: { organizationId: org, integrationId: id }, select: { id: true } });
+      const postIds = posts.map(({ id }) => id);
+      await tx.post.updateMany({
+        where: { organizationId: org, integrationId: id },
+        data: { deletedAt: new Date(), releaseId: null, releaseURL: null, error: null, state: 'DRAFT' },
+      });
+      await tx.errors.deleteMany({ where: { organizationId: org, postId: { in: postIds } } });
+      await tx.exisingPlugData.deleteMany({ where: { integrationId: id } });
+      await tx.plugs.updateMany({ where: { organizationId: org, integrationId: id }, data: { activated: false, data: '{}' } });
+      await tx.integrationsWebhooks.deleteMany({ where: { integrationId: id } });
+      return tx.integration.findUnique({ where: { id } });
+    }, { isolationLevel: 'Serializable' });
+  }
+
+  pendingYoutubeErasures() {
+    return this._integration.model.integration.findMany({
+      where: { providerIdentifier: 'youtube', deletedAt: { not: null }, internalId: { startsWith: YOUTUBE_ERASURE_PENDING } },
+    });
+  }
+
+  youtubeGrantsDueForCheck() {
+    return this._integration.model.integration.findMany({
+      where: {
+        providerIdentifier: 'youtube', deletedAt: null, inBetweenSteps: false,
+        OR: [{ tokenExpiration: null }, { tokenExpiration: { lte: new Date() } }],
+      },
+    });
+  }
+
+  youtubeErasurePostIds(org: string, id: string) {
+    return this._posts.model.post.findMany({ where: { organizationId: org, integrationId: id }, select: { id: true } });
+  }
+
+  async hasOtherLiveYoutubeConsent(row: Integration) {
+    const ids = [row.youtubeErasureChannelId, row.rootInternalId].filter((id): id is string => !!id);
+    if (!ids.length) return false;
+    return !!(await this._integration.model.integration.findFirst({
+      where: {
+        id: { not: row.id }, providerIdentifier: 'youtube', deletedAt: null,
+        OR: [{ internalId: { in: ids } }, { rootInternalId: { in: ids } }],
+      }, select: { id: true },
+    }));
+  }
+
+  async completeYoutubeErasure(row: Integration) {
+    if (!isYoutubeErasurePending(row) || !this._transaction) return false;
+    return this._transaction.model.$transaction(async (tx) => {
+      const result = await tx.integration.updateMany({
+        where: { id: row.id, organizationId: row.organizationId, providerIdentifier: 'youtube', internalId: row.internalId, deletedAt: row.deletedAt, token: '', refreshToken: null },
+        data: { ...purgedIntegrationData(), internalId: YOUTUBE_ERASURE_DONE + row.id, rootInternalId: null, youtubeErasureChannelId: null, disabled: true },
+      });
+      if (result.count !== 1) return false;
+      // Reconcile again after the workflow history has been removed. A late
+      // activity result between the initial fence and termination is erased.
+      const posts = await tx.post.findMany({ where: { organizationId: row.organizationId, integrationId: row.id }, select: { id: true } });
+      await tx.post.updateMany({ where: { organizationId: row.organizationId, integrationId: row.id }, data: { releaseId: null, releaseURL: null, error: null, state: 'DRAFT' } });
+      await tx.errors.deleteMany({ where: { organizationId: row.organizationId, postId: { in: posts.map(({ id }) => id) } } });
+      return true;
+    }, { isolationLevel: 'Serializable' });
+  }
+
+  async clearPendingYoutubeCredentials(row: Integration) {
+    if (!isYoutubeErasurePending(row)) return false;
+    const result = await this._integration.model.integration.updateMany({
+      where: { id: row.id, organizationId: row.organizationId, internalId: row.internalId, deletedAt: row.deletedAt, token: row.token, refreshToken: row.refreshToken },
+      data: { token: '', refreshToken: null, tokenExpiration: null },
+    });
+    return result.count === 1;
+  }
+
+  async youtubePictureIsShared(id: string, picture: string) {
+    if (!this._transaction) throw new Error('YouTube erasure transaction unavailable');
+    return this._transaction.model.$transaction(async (tx) => {
+      const integrations = await tx.integration.count({ where: { id: { not: id }, deletedAt: null, picture } });
+      const media = await tx.media.count({ where: { deletedAt: null, OR: [{ path: picture }, { thumbnail: picture }] } });
+      return integrations > 0 || media > 0;
+    });
+  }
+
   // disconnect-purge-v1: another live channel still uses this grant, so it
   // must not be revoked at the provider.
   async isTokenShared(id: string, token: string, refreshToken: string | null) {
@@ -810,6 +931,12 @@ export class IntegrationRepository {
     // by checkPreviousConnections when the same channel is connected again
     // from a new account.
     for (const integration of integrations) {
+      if (integration.providerIdentifier === 'youtube') {
+        if (!integration.deletedAt) await this.beginYoutubeErasure(org, integration.id);
+        // The pending consent must retain its encrypted token until confirmed
+        // revocation, and the periodic erasure pass owns its completion.
+        continue;
+      }
       await this._integration.model.integration.update({
         where: {
           id: integration.id,

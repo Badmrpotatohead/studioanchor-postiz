@@ -425,6 +425,9 @@ export class IntegrationsController {
     @GetOrgFromRequest() org: Organization,
     @Body('id') id: string
   ) {
+    if (await this._integrationService.getYoutubeErasureStatus(org.id, id)) {
+      return this._integrationService.deleteChannel(org.id, id);
+    }
     const isTherePosts = await this._integrationService.getPostsForChannel(
       org.id,
       id

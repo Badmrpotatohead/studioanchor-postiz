@@ -40,6 +40,9 @@ const NOT_NULL = { not: null as null };
 export function unpurgedDeletedIntegrationWhere() {
   return {
     deletedAt: NOT_NULL,
+    // YouTube uses a separate reconciled erasure path; a generic local token
+    // purge would lose the only means of confirming pending Google revocation.
+    providerIdentifier: { not: 'youtube' },
     OR: [
       { token: { not: '' } },
       { refreshToken: NOT_NULL },

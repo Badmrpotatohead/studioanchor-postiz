@@ -22,6 +22,7 @@ const { IntegrationService } = require('../libraries/nestjs-libraries/src/databa
 const { RefreshIntegrationService } = require('../libraries/nestjs-libraries/src/integrations/refresh.integration.service.ts');
 const { socialIntegrationList } = require('../libraries/nestjs-libraries/src/integrations/integration.manager.ts');
 const script = require('../scripts/studioanchor/purge-deleted-integrations.ts');
+const youtubeErasure = require('../libraries/nestjs-libraries/src/integrations/youtube.erasure.ts');
 
 const live = () => ({
   id: 'channel-1',
@@ -128,6 +129,7 @@ test('a reconnect of a purged channel restores its name before the upsert', asyn
 });
 
 function serviceHarness({ rows, revoke, shared = false }) {
+  rows.forEach((row) => { row.providerIdentifier = 'linkedin'; });
   const order = [];
   const repository = {
     async getIntegrationById(org, id) {
@@ -146,8 +148,8 @@ function serviceHarness({ rows, revoke, shared = false }) {
       return shared;
     },
   };
-  const provider = { identifier: 'youtube', ...(revoke ? { revokeToken: async (...args) => { order.push(['revoke', ...args, { ...rows[0] }]); return revoke(...args); } } : {}) };
-  const manager = { getSocialIntegration: (identifier) => (identifier === 'youtube' ? provider : undefined) };
+  const provider = { identifier: 'linkedin', ...(revoke ? { revokeToken: async (...args) => { order.push(['revoke', ...args, { ...rows[0] }]); return revoke(...args); } } : {}) };
+  const manager = { getSocialIntegration: (identifier) => (identifier === 'linkedin' ? provider : undefined) };
   return { order, service: new IntegrationService(repository, null, manager, null, null, null) };
 }
 
@@ -262,6 +264,7 @@ test('a refresh that finishes after deletion never writes tokens back', async ()
   const integrationService = {
     getIntegrationById: async () => ({ ...live(), ...purge.purgedIntegrationData(), deletedAt: new Date() }),
     createOrUpdateIntegration: async (...args) => writes.push(args),
+    saveYoutubeRefreshedGrant: async (...args) => { writes.push(args); return true; },
     refreshNeeded: async () => undefined,
     informAboutRefreshError: async () => undefined,
     disconnectChannel: async () => undefined,
@@ -272,12 +275,71 @@ test('a refresh that finishes after deletion never writes tokens back', async ()
   integrationService.getIntegrationById = async () => live();
   assert.ok(await refresh.refresh(live()));
   assert.equal(writes.length, 1);
+  integrationService.saveYoutubeRefreshedGrant = async () => false;
+  assert.equal(await refresh.refresh(live()), false, 'a lost consent CAS never falls back to an upsert');
+});
+
+test('YouTube deletion retains only pending revocation material until the grant and history are erased', async () => {
+  let row = { ...live(), picture: null, youtubeErasureChannelId: null };
+  let revokeAllowed = false;
+  let workflowRunning = true;
+  let historyDeleted = false;
+  const repository = {
+    getIntegrationById: async () => ({ ...row }),
+    beginYoutubeErasure: async () => {
+      row = { ...row, deletedAt: new Date(), disabled: true, internalId: 'pending-youtube-erasure:channel-1', youtubeErasureChannelId: row.internalId };
+      return { ...row };
+    },
+    hasOtherLiveYoutubeConsent: async () => false,
+    isTokenShared: async () => false,
+    clearPendingYoutubeCredentials: async () => { row.token = ''; row.refreshToken = null; return true; },
+    youtubeErasurePostIds: async () => [],
+    youtubeGrantsDueForCheck: async () => [],
+    pendingYoutubeErasures: async () => [row],
+    completeYoutubeErasure: async () => {
+      assert.ok(historyDeleted);
+      row = { ...row, ...purge.purgedIntegrationData(), internalId: 'erased-youtube:channel-1', rootInternalId: null, youtubeErasureChannelId: null };
+      return true;
+    },
+  };
+  const provider = { revokeToken: async () => revokeAllowed };
+  const temporal = { client: { getRawClient: () => ({
+    connection: { workflowService: { deleteWorkflowExecution: async () => { historyDeleted = true; } } },
+    workflow: {
+      async *list() { if (!historyDeleted) yield { workflowId: 'refresh_channel-1', runId: 'run' }; },
+      getHandle: () => ({ describe: async () => ({ status: { name: workflowRunning ? 'RUNNING' : 'TERMINATED' } }), terminate: async () => { workflowRunning = false; } }),
+    },
+  }) } };
+  const service = new IntegrationService(repository, null, { getSocialIntegration: () => provider }, null, null, temporal);
+  const result = await service.deleteChannel('org-1', 'channel-1');
+  assert.equal(result.token, '');
+  assert.equal(result.refreshToken, null);
+  assert.equal(row.token, 'access-token-secret', 'failed revocation keeps the encrypted retry material');
+  assert.equal(await service.getIntegrationById('org-1', 'channel-1'), null, 'pending consent cannot be used');
+  revokeAllowed = true;
+  await service.reconcilePendingYoutubeErasures();
+  assert.equal(row.token, '');
+  assert.equal(historyDeleted, false, 'first pass terminates the running refresh');
+  await service.reconcilePendingYoutubeErasures();
+  assert.equal(historyDeleted, true);
+  assert.equal(row.internalId, 'erased-youtube:channel-1');
+  assert.equal(row.rootInternalId, null);
+});
+
+test('Google grant errors and owned picture paths are classified narrowly', () => {
+  assert.equal(youtubeErasure.isGoogleInvalidGrant({ response: { status: 400, data: { error: 'invalid_grant' } } }), true);
+  assert.equal(youtubeErasure.isGoogleInvalidGrant({ response: { status: 503, data: { error: 'invalid_grant' } } }), false);
+  assert.equal(youtubeErasure.isGoogleInvalidGrant(new Error('invalid_grant')), false);
+  const root = 'https://publish.example';
+  assert.equal(youtubeErasure.isOwnedYoutubePicture(root + '/uploads/2026/01/01/' + 'a'.repeat(32) + '.png', root), true);
+  assert.equal(youtubeErasure.isOwnedYoutubePicture('https://remote.example/uploads/2026/01/01/' + 'a'.repeat(32) + '.png', root), false);
+  assert.equal(youtubeErasure.isOwnedYoutubePicture(root + '/uploads/../../unrelated.png', root), false);
 });
 
 test('one-off purge: dry run by default, approval after a fresh backup, idempotent, posts untouched', async () => {
-  const deletedOld = { ...live(), id: 'old-1', deletedAt: new Date('2026-10-01T00:00:00Z') };
-  const deletedPurged = { ...live(), id: 'old-2', ...purge.purgedIntegrationData(), deletedAt: new Date('2026-10-02T00:00:00Z') };
-  const active = { ...live(), id: 'live-1' };
+  const deletedOld = { ...live(), id: 'old-1', providerIdentifier: 'linkedin', deletedAt: new Date('2026-10-01T00:00:00Z') };
+  const deletedPurged = { ...live(), id: 'old-2', providerIdentifier: 'linkedin', ...purge.purgedIntegrationData(), deletedAt: new Date('2026-10-02T00:00:00Z') };
+  const active = { ...live(), id: 'live-1', providerIdentifier: 'linkedin' };
   const rows = [deletedOld, deletedPurged, active];
   const db = prismaFake(rows);
   const delegate = db.integration.model;

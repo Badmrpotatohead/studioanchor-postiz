@@ -26,8 +26,9 @@ import { setHeartbeatDetails } from '@gitroom/nestjs-libraries/temporal/temporal
 import { Rules } from '@gitroom/nestjs-libraries/chat/rules.description.decorator';
 import {
   formRequest,
-  revokeRequest,
+  REVOKE_TIMEOUT_MS,
 } from '@gitroom/nestjs-libraries/integrations/disconnect.purge';
+import { isGoogleInvalidGrant, YoutubeGrantRevoked } from '@gitroom/nestjs-libraries/integrations/youtube.erasure';
 
 const clientAndYoutube = () => {
   const client = new google.auth.OAuth2({
@@ -260,16 +261,33 @@ export class YoutubeProvider extends SocialAbstract implements SocialProvider {
 
   // disconnect-purge-v1: revoking the refresh token ends the Google grant.
   async revokeToken(accessToken: string, refreshToken?: string | null) {
-    return revokeRequest(
-      'https://oauth2.googleapis.com/revoke',
-      formRequest({ token: refreshToken || accessToken })
-    );
+    try {
+      const response = await fetch('https://oauth2.googleapis.com/revoke', {
+        ...formRequest({ token: refreshToken || accessToken }),
+        redirect: 'error',
+        signal: AbortSignal.timeout(REVOKE_TIMEOUT_MS),
+      });
+      if (response.ok) {
+        await response.body?.cancel().catch(() => undefined);
+        return true;
+      }
+      // Google's explicit invalid-token response means this specific grant is
+      // already unusable. Transport errors and other refusals remain pending.
+      const result = response.status === 400 ? await response.json().catch(() => null) : null;
+      if (response.status !== 400) await response.body?.cancel().catch(() => undefined);
+      return result?.error === 'invalid_token';
+    } catch {
+      return false;
+    }
   }
 
   async refreshToken(refresh_token: string): Promise<AuthTokenDetails> {
     const { client, oauth2 } = clientAndYoutube();
     client.setCredentials({ refresh_token });
-    const { credentials } = await client.refreshAccessToken();
+    const { credentials } = await client.refreshAccessToken().catch((error: unknown) => {
+      if (isGoogleInvalidGrant(error)) throw new YoutubeGrantRevoked();
+      throw error;
+    });
     const user = oauth2(client);
     const expiryDate = new Date(credentials.expiry_date!);
     const unixTimestamp =

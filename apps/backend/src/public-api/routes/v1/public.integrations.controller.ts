@@ -61,6 +61,7 @@ import {
   validateConnectReturn,
 } from '@gitroom/nestjs-libraries/integrations/connect.return';
 import { DISCONNECT_PURGE_PROTOCOL } from '@gitroom/nestjs-libraries/integrations/disconnect.purge';
+import { YOUTUBE_ERASURE_PROTOCOL } from '@gitroom/nestjs-libraries/integrations/youtube.erasure';
 import { TIKTOK_CREATOR_INFO_PROTOCOL } from '@gitroom/nestjs-libraries/integrations/tiktok.creator.info';
 import { GMB_OFFER_SCHEDULE_PROTOCOL } from '@gitroom/nestjs-libraries/integrations/social/gmb.provider';
 import { POST_DELETE_PROTOCOL } from '@gitroom/nestjs-libraries/integrations/post.delete';
@@ -297,6 +298,7 @@ export class PublicIntegrationsController {
     return {
       protocols: [
         DISCONNECT_PURGE_PROTOCOL,
+        YOUTUBE_ERASURE_PROTOCOL,
         TIKTOK_CREATOR_INFO_PROTOCOL,
         GMB_OFFER_SCHEDULE_PROTOCOL,
         ...(connectReturnOrigins().length ? [CONNECT_RETURN_PROTOCOL] : []),
@@ -306,6 +308,16 @@ export class PublicIntegrationsController {
         .filter((provider) => typeof provider.deletePost === 'function')
         .map((provider) => provider.identifier),
     };
+  }
+
+  @Get('/integrations/:id/youtube-erasure')
+  async getYoutubeErasure(
+    @GetOrgFromRequest() org: Organization,
+    @Param('id') id: string
+  ) {
+    const status = await this._integrationService.getYoutubeErasureStatus(org.id, id);
+    if (!status) throw new HttpException({ msg: 'YouTube integration not found' }, 404);
+    return { status };
   }
 
   @Get('/integrations/:id/tiktok-creator-info')
@@ -565,6 +577,10 @@ export class PublicIntegrationsController {
     @Param('id') id: string
   ) {
     Sentry.metrics.count('public_api-request', 1);
+    if (await this._integrationService.getYoutubeErasureStatus(org.id, id)) {
+      await this._integrationService.deleteChannel(org.id, id);
+      return { status: await this._integrationService.getYoutubeErasureStatus(org.id, id) };
+    }
     const isTherePosts = await this._integrationService.getPostsForChannel(
       org.id,
       id

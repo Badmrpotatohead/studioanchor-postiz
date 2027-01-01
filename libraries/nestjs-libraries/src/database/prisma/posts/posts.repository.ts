@@ -409,6 +409,10 @@ export class PostsRepository {
     return this._post.model.post.update({
       where: {
         id,
+        OR: [
+          { integration: { providerIdentifier: { not: 'youtube' } } },
+          { integration: { providerIdentifier: 'youtube', deletedAt: null }, deletedAt: null },
+        ],
       },
       data: {
         state: 'PUBLISHED',
@@ -424,6 +428,10 @@ export class PostsRepository {
         id,
         organizationId: orgId,
         releaseId: 'missing',
+        OR: [
+          { integration: { providerIdentifier: { not: 'youtube' } } },
+          { integration: { providerIdentifier: 'youtube', deletedAt: null }, deletedAt: null },
+        ],
       },
       data: {
         releaseId: String(releaseId),
@@ -435,6 +443,10 @@ export class PostsRepository {
     const update = await this._post.model.post.update({
       where: {
         id,
+        OR: [
+          { integration: { providerIdentifier: { not: 'youtube' } } },
+          { integration: { providerIdentifier: 'youtube', deletedAt: null }, deletedAt: null },
+        ],
       },
       data: {
         state,

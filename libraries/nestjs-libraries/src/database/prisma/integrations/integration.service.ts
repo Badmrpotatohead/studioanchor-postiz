@@ -28,6 +28,9 @@ import utc from 'dayjs/plugin/utc';
 import { AutopostRepository } from '@gitroom/nestjs-libraries/database/prisma/autopost/autopost.repository';
 import { RefreshIntegrationService } from '@gitroom/nestjs-libraries/integrations/refresh.integration.service';
 import { TemporalService } from 'nestjs-temporal-core';
+import { Connection } from '@temporalio/client';
+import { isOwnedYoutubePicture, isYoutubeErasurePending, YOUTUBE_ERASURE_DONE } from '@gitroom/nestjs-libraries/integrations/youtube.erasure';
+import { purgedIntegrationData } from '@gitroom/nestjs-libraries/integrations/disconnect.purge';
 import {
   connectMultiplePages,
   multiPageSelections,
@@ -175,8 +178,23 @@ export class IntegrationService {
     return this._integrationRepository.updateNameAndUrl(id, name, url);
   }
 
-  getIntegrationById(org: string, id: string) {
-    return this._integrationRepository.getIntegrationById(org, id);
+  async getIntegrationById(org: string, id: string) {
+    const integration = await this._integrationRepository.getIntegrationById(org, id);
+    if (integration?.providerIdentifier === 'youtube' && integration.deletedAt) return null;
+    return integration;
+  }
+
+  async getYoutubeErasureStatus(org: string, id: string): Promise<'ACTIVE' | 'PENDING' | 'ERASED' | 'LEGACY' | null> {
+    const row = await this._integrationRepository.getIntegrationById(org, id);
+    if (row?.providerIdentifier !== 'youtube') return null;
+    if (!row.deletedAt) return 'ACTIVE';
+    if (isYoutubeErasurePending(row)) return 'PENDING';
+    if (row.internalId === YOUTUBE_ERASURE_DONE + row.id && !row.token && !row.refreshToken && !row.youtubeErasureChannelId) return 'ERASED';
+    return 'LEGACY';
+  }
+
+  saveYoutubeRefreshedGrant(integration: Integration, accessToken: string, refreshToken: string, expiresIn: number) {
+    return this._integrationRepository.saveYoutubeRefreshedGrant(integration, accessToken, refreshToken, expiresIn);
   }
 
   async refreshToken(provider: SocialProvider, refresh: string) {
@@ -332,6 +350,10 @@ export class IntegrationService {
   async refreshTokens() {
     const integrations = await this._integrationRepository.needsToBeRefreshed();
     for (const integration of integrations) {
+      if (integration.providerIdentifier === 'youtube') {
+        await this._refreshIntegrationService.refresh(integration);
+        continue;
+      }
       const provider = this._integrationManager.getSocialIntegration(
         integration.providerIdentifier
       );
@@ -397,11 +419,97 @@ export class IntegrationService {
       org,
       id
     );
+    if (integration?.providerIdentifier === 'youtube') {
+      const retired = await this._integrationRepository.beginYoutubeErasure(org, id);
+      if (!retired) return retired;
+      if (isYoutubeErasurePending(retired)) await this.reconcileYoutubeErasure(retired).catch(() => false);
+      // Pending erasure material is never returned to the caller.
+      return { ...retired, ...purgedIntegrationData(), rootInternalId: null, youtubeErasureChannelId: null };
+    }
     const deleted = await this._integrationRepository.deleteChannel(org, id);
     if (integration && !integration.deletedAt) {
       await this.revokeDeletedChannelToken(integration);
     }
     return deleted;
+  }
+
+  async reconcilePendingYoutubeErasures() {
+    const due = await this._integrationRepository.youtubeGrantsDueForCheck();
+    for (const integration of due) {
+      // Explicit invalid_grant from a refresh starts erasure through the same
+      // path. A transient error must never be treated as revoked consent.
+      await this._refreshIntegrationService.refresh(integration).catch(() => false);
+    }
+    const pending = await this._integrationRepository.pendingYoutubeErasures();
+    let incomplete = 0;
+    for (const integration of pending) {
+      if (!(await this.reconcileYoutubeErasure(integration).catch(() => false))) incomplete++;
+    }
+    if (incomplete) console.warn(JSON.stringify({ event: 'youtube_erasure_pending', count: incomplete }));
+  }
+
+  async eraseRevokedYoutubeGrant(integration: Integration) {
+    const row = await this._integrationRepository.beginYoutubeErasure(integration.organizationId, integration.id, {
+      token: integration.token,
+      refreshToken: integration.refreshToken,
+    });
+    if (!row || !isYoutubeErasurePending(row) || row.token !== integration.token || row.refreshToken !== integration.refreshToken) return;
+    // An explicit invalid_grant is confirmation of this particular revoked
+    // credential pair. No second provider revocation request is needed.
+    if (await this._integrationRepository.clearPendingYoutubeCredentials(row)) {
+      await this.reconcileYoutubeErasure({ ...row, token: '', refreshToken: null }).catch(() => false);
+    }
+  }
+
+  private async reconcileYoutubeErasure(row: Integration) {
+    if (!isYoutubeErasurePending(row)) return false;
+
+    if (row.token || row.refreshToken) {
+      const shared = await this._integrationRepository.hasOtherLiveYoutubeConsent(row) ||
+        await this._integrationRepository.isTokenShared(row.id, row.token, row.refreshToken);
+      if (!shared && !(await this.revokeDeletedChannelToken(row))) return false;
+      if (!(await this._integrationRepository.clearPendingYoutubeCredentials(row))) return false;
+    }
+
+    const client = this._temporalService.client.getRawClient();
+    const connection = client.connection as Connection;
+    const namespace = process.env.TEMPORAL_NAMESPACE || 'default';
+    const posts = await this._integrationRepository.youtubeErasurePostIds(row.organizationId, row.id);
+    const ids = [row.id, ...posts.map(({ id }) => id)];
+    if (ids.some((id) => !/^[A-Za-z0-9_-]+$/.test(id))) return false;
+    const queries = [
+      `WorkflowId = "refresh_${row.id}"`,
+      ...posts.flatMap(({ id }) => [`postId = "${id}"`, `WorkflowId = "post_${id}"`]),
+    ];
+    const seen = new Set<string>();
+    let terminated = false;
+    for (const query of queries) {
+      for await (const execution of client.workflow.list({ query })) {
+        const key = execution.workflowId + ':' + execution.runId;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const handle = client.workflow.getHandle(execution.workflowId, execution.runId);
+        if ((await handle.describe()).status.name.toUpperCase() === 'RUNNING') {
+          await handle.terminate('YouTube consent disconnected');
+          terminated = true;
+          continue;
+        }
+        await connection.workflowService.deleteWorkflowExecution({ namespace, workflowExecution: { workflowId: execution.workflowId, runId: execution.runId } });
+      }
+    }
+    // A separate reconciliation pass verifies that terminated histories have
+    // closed; completion cannot race an in-flight provider activity.
+    if (terminated) return false;
+
+    if (row.picture && isOwnedYoutubePicture(row.picture, process.env.FRONTEND_URL, process.env.CLOUDFLARE_BUCKET_URL) &&
+      !(await this._integrationRepository.youtubePictureIsShared(row.id, row.picture))) {
+      try {
+        await this.storage.removeFile(row.picture);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return false;
+      }
+    }
+    return this._integrationRepository.completeYoutubeErasure(row);
   }
 
   async revokeDeletedChannelToken(integration: Integration) {
@@ -442,7 +550,7 @@ export class IntegrationService {
       org,
       id
     );
-    if (!getIntegration) {
+    if (!getIntegration || getIntegration.deletedAt) {
       throw new HttpException('Integration not found', HttpStatus.NOT_FOUND);
     }
     if (!getIntegration.inBetweenSteps) {

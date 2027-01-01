@@ -17,12 +17,12 @@ assert.match(
 );
 const db = new PrismaClient();
 const model = { model: db } as never;
-const repository = new IntegrationRepository(model, model, model, model, model, model);
+const repository = new IntegrationRepository(model, model, model, model, model, model, model, model);
 const org = `purge-proof-${randomUUID()}`;
 
 after(() => db.$disconnect());
 
-async function seed(internalId: string, deletedAt: Date | null = null) {
+async function seed(internalId: string, deletedAt: Date | null = null, providerIdentifier = 'linkedin') {
   return db.integration.create({
     data: {
       organizationId: org,
@@ -30,7 +30,7 @@ async function seed(internalId: string, deletedAt: Date | null = null) {
       rootInternalId: internalId,
       name: 'Synthetic Studio',
       picture: 'https://cdn.example/avatar.png',
-      providerIdentifier: 'youtube',
+      providerIdentifier,
       type: 'social',
       token: `access-${randomUUID()}`,
       refreshToken: `refresh-${randomUUID()}`,
@@ -80,7 +80,7 @@ test('reconnecting the same account revives the row with fresh tokens and its na
   const internalId = `acct-${randomUUID()}`;
   const channel = await seed(internalId);
   await repository.deleteChannel(org, channel.id);
-  const revived = await repository.createOrUpdateIntegration(undefined, false, org, 'Synthetic Studio', undefined, 'social', internalId, 'youtube', 'new-access', 'new-refresh', 3600, 'synthetic-handle');
+  const revived = await repository.createOrUpdateIntegration(undefined, false, org, 'Synthetic Studio', undefined, 'social', internalId, 'linkedin', 'new-access', 'new-refresh', 3600, 'synthetic-handle');
   assert.equal(revived.id, channel.id);
   assert.equal(revived.deletedAt, null);
   assert.equal(revived.token, 'new-access');
@@ -99,4 +99,44 @@ test('the one-off purge clears pre-patch deletions once and leaves live channels
   assert.ok(isPurgedIntegration(await db.integration.findUniqueOrThrow({ where: { id: old.id } })));
   assert.equal((await db.integration.findUniqueOrThrow({ where: { id: live.id } })).token, live.token);
   assert.equal((await purgeDeletedIntegrations(db, { execute: false }, () => undefined)).planned, 0);
+});
+
+test('YouTube erasure fences the old grant, erases provider fields, and leaves sibling author data alone', async () => {
+  const internalId = `youtube-${randomUUID()}`;
+  const channel = await seed(internalId, null, 'youtube');
+  const other = await seed(`linkedin-${randomUUID()}`);
+  const group = randomUUID();
+  const post = await db.post.create({ data: {
+    organizationId: org, integrationId: channel.id, group, publishDate: new Date(),
+    content: 'Author content', releaseId: 'old-video-id', releaseURL: 'https://youtube.example/watch', state: 'PUBLISHED', error: 'provider-data',
+  } });
+  const sibling = await db.post.create({ data: {
+    organizationId: org, integrationId: other.id, group, publishDate: new Date(),
+    content: 'Other platform content', state: 'PUBLISHED', releaseURL: 'https://other.example/post',
+  } });
+  await db.errors.create({ data: { organizationId: org, platform: 'youtube', postId: post.id, message: 'provider data', body: '{}' } });
+  const pending = await repository.beginYoutubeErasure(org, channel.id);
+  assert.ok(pending?.deletedAt);
+  assert.equal(pending.internalId, 'pending-youtube-erasure:' + channel.id);
+  assert.equal(pending.youtubeErasureChannelId, internalId);
+  assert.equal(pending.token, channel.token, 'revocation material is retained until confirmed');
+  const erased = await db.post.findUniqueOrThrow({ where: { id: post.id } });
+  assert.equal(erased.releaseId, null);
+  assert.equal(erased.releaseURL, null);
+  assert.equal(erased.error, null);
+  assert.equal(erased.content, post.content);
+  assert.equal(await db.errors.count({ where: { postId: post.id } }), 0);
+  assert.deepEqual(await db.post.findUniqueOrThrow({ where: { id: sibling.id } }), sibling);
+  assert.equal(await repository.saveYoutubeRefreshedGrant(channel, 'late-access', 'late-refresh', 100), false);
+
+  const replacement = await repository.createOrUpdateIntegration(undefined, false, org, 'New consent', undefined, 'social', internalId, 'youtube', 'new-access', 'new-refresh', 3600);
+  assert.notEqual(replacement.id, channel.id);
+  assert.equal(await repository.clearPendingYoutubeCredentials(pending), true);
+  assert.equal(await repository.completeYoutubeErasure(pending), true);
+  const final = await db.integration.findUniqueOrThrow({ where: { id: channel.id } });
+  assert.equal(final.internalId, 'erased-youtube:' + channel.id);
+  assert.equal(final.rootInternalId, null);
+  assert.equal(final.youtubeErasureChannelId, null);
+  assert.ok(isPurgedIntegration(final));
+  assert.equal((await db.integration.findUniqueOrThrow({ where: { id: replacement.id } })).token, 'new-access');
 });

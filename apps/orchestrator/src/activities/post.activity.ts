@@ -34,6 +34,7 @@ import {
   BadBody,
   Disconnect,
 } from '@gitroom/nestjs-libraries/integrations/social.abstract';
+import { isCurrentYoutubeConsent } from '@gitroom/nestjs-libraries/integrations/youtube.erasure';
 
 // Drops fields the workflow and downstream activities never read — biggest wins are `error` (grows per retry) and `childrenPost` (Prisma side-loads it on every recursive row).
 function slimPost(post: any) {
@@ -121,6 +122,9 @@ export class PostActivity {
 
   @ActivityMethod()
   async searchForMissingThreeHoursPosts() {
+    await this._integrationService.reconcilePendingYoutubeErasures().catch(() => {
+      console.warn(JSON.stringify({ event: 'youtube_erasure_reconciliation_failed' }));
+    });
     const list = await this._postService.searchForMissingThreeHoursPosts();
     for (const post of list) {
       await this._temporalService.client
@@ -219,6 +223,7 @@ export class PostActivity {
     integration: Integration,
     posts: Post[]
   ) {
+    integration = await this.requireCurrentYoutubeConsent(integration);
     // kept only for in-flight postWorkflowV108 runs, which set a
     // heartbeatTimeout on this activity - removing the sender would kill
     // them. Under V109+ (no heartbeatTimeout) this is a no-op and can be
@@ -334,6 +339,7 @@ export class PostActivity {
     posts: Post[],
     allowPending: boolean
   ) {
+    integration = await this.requireCurrentYoutubeConsent(integration);
     // Stage markers: whatever ran last is what a timed-out activity reports.
     // Providers that go through this.fetch overwrite these with the exact URL;
     // the ones on their own HTTP client (x, youtube, bluesky) are still
@@ -380,6 +386,7 @@ export class PostActivity {
       }))
     );
 
+    integration = await this.requireCurrentYoutubeConsent(integration);
     setHeartbeatDetails(`${integration.providerIdentifier}: publish`);
     const postNow =
       allowPending && getIntegration.postPending
@@ -423,6 +430,7 @@ export class PostActivity {
 
   @ActivityMethod()
   async checkPostStatus(integration: Integration, pendingData: any) {
+    integration = await this.requireCurrentYoutubeConsent(integration);
     const getIntegration = this._integrationManager.getSocialIntegration(
       integration.providerIdentifier
     );
@@ -434,6 +442,7 @@ export class PostActivity {
 
   @ActivityMethod()
   async finalizePost(integration: Integration, pendingData: any) {
+    integration = await this.requireCurrentYoutubeConsent(integration);
     const getIntegration = this._integrationManager.getSocialIntegration(
       integration.providerIdentifier
     );
@@ -466,6 +475,7 @@ export class PostActivity {
 
   @ActivityMethod()
   async globalPlugs(integration: Integration) {
+    integration = await this.requireCurrentYoutubeConsent(integration);
     return this._postService.checkPlugs(
       integration.organizationId,
       integration.providerIdentifier,
@@ -480,6 +490,7 @@ export class PostActivity {
 
   @ActivityMethod()
   async internalPlugs(integration: Integration, settings: any) {
+    integration = await this.requireCurrentYoutubeConsent(integration);
     return this._postService.checkInternalPlug(
       integration,
       integration.organizationId,
@@ -493,6 +504,8 @@ export class PostActivity {
     // Webhooks are best-effort and run after the post already published, so a
     // failure here must not fail the workflow.
     try {
+      const current = await this._integrationService.getIntegrationById(orgId, integrationId);
+      if (!current || current.deletedAt) return;
       const webhooks = (await this._webhookService.getWebhooks(orgId)).filter(
         (f) => {
           return (
@@ -533,6 +546,15 @@ export class PostActivity {
     } catch (err) {
       /**empty**/
     }
+  }
+
+  private async requireCurrentYoutubeConsent(integration: Integration) {
+    if (integration.providerIdentifier !== 'youtube') return integration;
+    const current = await this._integrationService.getIntegrationById(integration.organizationId, integration.id);
+    if (!isCurrentYoutubeConsent(integration, current) || !current) {
+      throw new BadBody('youtube', '{}', Buffer.from('{}'), 'YouTube connection was disconnected');
+    }
+    return current;
   }
   @ActivityMethod()
   async processPlug(data: {
